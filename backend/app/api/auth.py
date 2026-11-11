@@ -7,10 +7,11 @@ AUTH_MODE=local(기본값)에서는 지금까지와 100% 동일하게 동작한�
 공존할 수 있다. 어느 쪽이든 최종적으로 AdminAuthStore가 세션을 발급하므로
 require_admin/admin.py는 이 스위치를 전혀 모른다.
 
-sso 모드에서는 IdP 인증에 성공해도 app/auth/access_store.py의 allowed_users
-테이블에 등록돼 있지 않으면 로그인(세션 발급) 자체가 거부된다 — "SSO 인증 성공 =
-로그인 성공"이 아니라 관리자가 직접 등록한 사람만 들어올 수 있다. 등록 여부에 따라
-role(admin/user)도 함께 정해진다. SSO_ADMIN_ALLOWLIST는 브레이크글래스 — 거기
+sso 모드에서는 IdP 인증에 성공하면 app/auth/access_store.py의 allowed_users
+테이블 등록 여부에 따라 role이 admin/user/general 중 하나로 정해진다(2026-11-11
+부터: 미등록 계정도 기본적으로 조회 전용 "general"로 로그인은 허용되고, 편집
+권한만 등록 여부가 가른다 — app/config.py의 SSO_DENY_UNREGISTERED_USERS로 예전의
+엄격한 차단 동작으로 되돌릴 수 있음). SSO_ADMIN_ALLOWLIST는 브레이크글래스 — 거기
 등록된 계정은 allowed_users에 없어도(또는 실수로 지워져도) 로그인할 때마다
 admin으로 자동 복구된다.
 """
@@ -43,7 +44,9 @@ from app.config import (
     AUTH_MODE,
     FRONTEND_BASE_URL,
     SSO_ADMIN_ALLOWLIST,
+    SSO_ADMIN_CONTACT_EMAIL,
     SSO_ALLOW_LOCAL_LOGIN,
+    SSO_DENY_UNREGISTERED_USERS,
     SSO_FLOW_MODE,
     SSO_GUEST_MODE_ON_LOGIN_FAILURE,
     SSO_REDIRECT_URI,
@@ -95,6 +98,7 @@ def get_auth_mode() -> AuthModeResponse:
         sso_allow_local_login=SSO_ALLOW_LOCAL_LOGIN,
         sso_broker_configured=SSO_BROKER_CONFIGURED,
         sso_silent_login_enabled=SSO_SILENT_LOGIN_ENABLED,
+        admin_contact_email=SSO_ADMIN_CONTACT_EMAIL,
     )
 
 
@@ -279,21 +283,34 @@ async def sso_callback(request: Request) -> RedirectResponse:
 
     user = access_store.get_by_sso_id(sso_id) if sso_id else None
     if user is None:
-        # IdP 인증에는 성공했지만 관리자가 등록하지 않은 계정 — 로그인 자체를
-        # 거부한다(예전엔 여기서 최소 "user" 세션을 내줬으나, 사내 SSO를 직접
-        # 관리하지 않는 배포 환경에서는 "인증 성공 = 접근 허용"이 아니어야 한다).
         # sso_id는 로그인 시도 본인의 식별자이자 관리자가 접근 권한 관리 화면에
         # 그대로 등록해줘야 하는 값이라 로그에 남긴다(클레임 값 전체가 아님).
         logger.warning("등록되지 않은 계정의 로그인 시도: sso_id=%s", sso_id)
-        if not was_silent and SSO_GUEST_MODE_ON_LOGIN_FAILURE:
-            # silent(자동 조용한 재인증)는 제외 — 사용자가 버튼을 누른 적도
-            # 없는데 게스트로 들어가게 두지 않는다. app/config.py 참고.
-            logger.warning("미등록 계정 — 게스트 모드로 폴백: sso_id=%s", sso_id)
-            guest_token, guest_expires_in = get_auth_store().issue_session("guest")
-            return RedirectResponse(
-                f"{FRONTEND_BASE_URL}/#token={guest_token}&expires_in={guest_expires_in}&role=guest"
-            )
-        return RedirectResponse(f"{FRONTEND_BASE_URL}/#access_denied=1")
+
+        if SSO_DENY_UNREGISTERED_USERS:
+            # 엄격 모드(명시적으로 켠 경우만) — 예전 기본 동작 그대로: IdP
+            # 인증에는 성공했지만 관리자가 등록하지 않은 계정은 로그인 자체를
+            # 거부한다. app/config.py의 SSO_DENY_UNREGISTERED_USERS 참고.
+            if not was_silent and SSO_GUEST_MODE_ON_LOGIN_FAILURE:
+                # silent(자동 조용한 재인증)는 제외 — 사용자가 버튼을 누른 적도
+                # 없는데 게스트로 들어가게 두지 않는다. app/config.py 참고.
+                logger.warning("미등록 계정 — 게스트 모드로 폴백: sso_id=%s", sso_id)
+                guest_token, guest_expires_in = get_auth_store().issue_session("guest")
+                return RedirectResponse(
+                    f"{FRONTEND_BASE_URL}/#token={guest_token}&expires_in={guest_expires_in}&role=guest"
+                )
+            return RedirectResponse(f"{FRONTEND_BASE_URL}/#access_denied=1")
+
+        # 기본값: SSO 인증 자체는 성공했으므로 조회 전용 "일반 사용자"로
+        # 통과시킨다(관리자 등록 여부와 무관) — require_admin은 role="general"을
+        # 그대로 막으므로 편집 권한에는 영향 없다. silent 재인증도 포함한다 —
+        # 다른 분기의 silent 제외는 "인증 실패"를 자동으로 덮지 않으려는
+        # 목적이었지만, 여기는 인증 자체는 이미 성공한 상태라 성격이 다르다.
+        general_token, general_expires_in = get_auth_store().issue_session("general")
+        logger.info("SSO 인증 성공(미등록 계정) — 일반 사용자로 통과: sso_id=%s", sso_id)
+        return RedirectResponse(
+            f"{FRONTEND_BASE_URL}/#token={general_token}&expires_in={general_expires_in}&role=general"
+        )
 
     role = "admin" if user.is_admin else "user"
     session_token, expires_in = get_auth_store().issue_session(role)

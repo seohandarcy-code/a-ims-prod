@@ -171,14 +171,46 @@ def test_sso_callback_assigns_user_role_for_registered_non_admin(monkeypatch: py
     assert "role=user" in r.headers["location"]
 
 
-def test_sso_callback_rejects_unregistered_account(monkeypatch: pytest.MonkeyPatch):
-    """allowed_users에 없고 브레이크글래스 목록에도 없으면, IdP 인증에 성공해도
-    로그인(세션 발급) 자체가 거부된다 — access_denied로 리다이렉트."""
+def test_sso_callback_unregistered_account_defaults_to_general_role(monkeypatch: pytest.MonkeyPatch):
+    """2026-11-11부터 기본값: allowed_users에 없고 브레이크글래스 목록에도 없어도,
+    IdP 인증에 성공했으면 로그인 자체는 허용되고 role="general"(조회 전용) 세션을
+    내준다 — access_denied가 아니다. require_admin은 여전히 막아야 한다."""
     monkeypatch.setattr("app.api.auth.AUTH_MODE", "sso")
     monkeypatch.setattr("app.api.auth.SSO_BROKER_CONFIGURED", True)
     monkeypatch.setattr("app.api.auth.SSO_FLOW_MODE", "auth_code")
     monkeypatch.setattr("app.api.auth.SSO_ADMIN_ALLOWLIST", ["ims.admin@example.local"])
     monkeypatch.setattr("app.api.auth.SSO_USER_ID_CLAIM", "email")
+    monkeypatch.setattr("app.api.deps.AUTH_MODE", "sso")
+
+    mock_sso = AsyncMock()
+    mock_sso.authorize_access_token.return_value = {"userinfo": {"email": "unregistered@example.com"}}
+    monkeypatch.setattr("app.auth.oidc.oauth.sso", mock_sso, raising=False)
+
+    with TestClient(app) as client:
+        r = client.get("/api/v1/auth/sso/callback", follow_redirects=False)
+        assert r.status_code == 307
+        location = r.headers["location"]
+        assert "role=general" in location
+
+        token = location.split("token=")[1].split("&")[0]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        assert client.get("/api/v1/meta", headers=headers).status_code == 200
+        assert client.get("/api/v1/admin/raw-data", headers=headers).status_code == 403
+
+
+def test_sso_callback_rejects_unregistered_account_when_deny_flag_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """SSO_DENY_UNREGISTERED_USERS=True면 예전(2026-11-11 이전) 기본 동작으로
+    되돌아간다 — allowed_users에 없고 브레이크글래스 목록에도 없으면 IdP 인증에
+    성공해도 로그인(세션 발급) 자체가 거부된다 — access_denied로 리다이렉트."""
+    monkeypatch.setattr("app.api.auth.AUTH_MODE", "sso")
+    monkeypatch.setattr("app.api.auth.SSO_BROKER_CONFIGURED", True)
+    monkeypatch.setattr("app.api.auth.SSO_FLOW_MODE", "auth_code")
+    monkeypatch.setattr("app.api.auth.SSO_ADMIN_ALLOWLIST", ["ims.admin@example.local"])
+    monkeypatch.setattr("app.api.auth.SSO_USER_ID_CLAIM", "email")
+    monkeypatch.setattr("app.api.auth.SSO_DENY_UNREGISTERED_USERS", True)
 
     mock_sso = AsyncMock()
     mock_sso.authorize_access_token.return_value = {"userinfo": {"email": "unregistered@example.com"}}
@@ -273,9 +305,14 @@ def test_sso_callback_oauth_error_falls_back_to_guest_when_flag_enabled(monkeypa
 def test_sso_callback_unregistered_account_falls_back_to_guest_when_flag_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ):
+    """SSO_DENY_UNREGISTERED_USERS(엄격 모드)가 켜진 상태에서, 그 안의
+    SSO_GUEST_MODE_ON_LOGIN_FAILURE 폴백도 여전히 동작하는지 확인한다 — 기본값
+    (SSO_DENY_UNREGISTERED_USERS=False)에서는 이 분기 자체를 안 타고 role=general로
+    간다(위 test_sso_callback_unregistered_account_defaults_to_general_role 참고)."""
     monkeypatch.setattr("app.api.auth.AUTH_MODE", "sso")
     monkeypatch.setattr("app.api.auth.SSO_BROKER_CONFIGURED", True)
     monkeypatch.setattr("app.api.auth.SSO_FLOW_MODE", "auth_code")
+    monkeypatch.setattr("app.api.auth.SSO_DENY_UNREGISTERED_USERS", True)
     monkeypatch.setattr("app.api.auth.SSO_GUEST_MODE_ON_LOGIN_FAILURE", True)
     # 빈 allowlist는 "누구나 허용"으로 취급되므로(app/auth/oidc.py의
     # is_allowed_by_claims), 매칭 안 되는 값을 채워 브레이크글래스로 admin
@@ -465,6 +502,7 @@ def test_auth_mode_endpoint_reports_local_login_flag(monkeypatch: pytest.MonkeyP
         "sso_allow_local_login": True,
         "sso_broker_configured": False,
         "sso_silent_login_enabled": True,
+        "admin_contact_email": "",
     }
 
 
@@ -487,6 +525,7 @@ def test_auth_mode_reports_silent_login_disabled_when_flag_off(monkeypatch: pyte
         "sso_allow_local_login": False,
         "sso_broker_configured": True,
         "sso_silent_login_enabled": False,
+        "admin_contact_email": "",
     }
 
 

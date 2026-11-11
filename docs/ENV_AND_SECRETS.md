@@ -40,6 +40,8 @@
 | `SSO_ALLOW_LOCAL_LOGIN` | `AUTH_MODE=sso`에서도 기존 로컬 비밀번호 로그인(`/login`)을 같이 열어둘지(F — 특수 상황) | `false` | 아니오 | ConfigMap | 브로커 `client_id` 발급 전 부트스트랩용. **공유 서버에서 켤 거면 `ADMIN_BOOTSTRAP_PASSWORD`를 기본값에서 반드시 변경할 것** — 아래 "SSO 로그인" 절 참고 |
 | `SSO_SILENT_LOGIN_ENABLED` | 페이지 로드 시 자동으로 조용한 재인증(`prompt=none`)을 시도할지(F — 특수 상황) | `true` | 아니오 | ConfigMap | 사내 웹 격리 솔루션(Menlo Security 등)이 이 자동 리다이렉트 자체를 가로채는 환경에서 `false`로 끈다 — 그러면 항상 로그인 게이트부터 뜨고, 사용자가 "회사 계정으로 로그인" 버튼을 직접 눌러야만 OIDC 흐름이 시작된다(모든 로그인 시도가 `/sso/login`을 거치므로 state가 정상적으로 세션에 저장된 채 출발함) — 아래 "SSO 로그인" 절 참고 |
 | `SSO_GUEST_MODE_ON_LOGIN_FAILURE` | 실제 로그인 시도가 IdP 거부/미등록으로 실패해도 차단 대신 조회 전용 게스트 세션을 내줄지(F — 특수 상황) | `false` | 아니오 | ConfigMap | **SSO 안정화 기간 임시 조치** — silent(자동 재인증) 실패는 절대 포함 안 함, IdP 거부와 미등록 계정 둘 다 포함(접근 제어가 그만큼 약해짐을 감수하는 것). SSO가 안정적으로 검증되면 반드시 다시 끌 것 — 아래 "SSO 로그인" 절 참고 |
+| `SSO_DENY_UNREGISTERED_USERS` | `allowed_users`에 등록되지 않은 계정도 IdP 인증만 성공하면 조회를 허용할지(F — 특수 상황) | `false` | 아니오 | ConfigMap | **2026-11-11부터 기본값**: 미등록 계정도 role="general"(조회만, 관리자 버튼 없음, 배지 "일반 사용자")로 로그인 허용. `true`면 예전 동작(미등록 계정 access_denied, 위 `SSO_GUEST_MODE_ON_LOGIN_FAILURE` 폴백은 그대로 적용)으로 되돌아감 — 아래 "SSO 로그인" 절 참고 |
+| `SSO_ADMIN_CONTACT_EMAIL` | 로그인 게이트/접근거부 화면에 표시할 관리자 연락 메일 | (빈 값) | 아니오 | ConfigMap | 자격증명이 아니므로 Secret 아님. 비워두면 화면에 문의 메일 줄 자체가 안 보임 |
 
 ### 데이터 계층 접속 정보 (`DATABASE_URL` / `DB_*`)
 
@@ -119,12 +121,19 @@ Keycloak **또는** 브로커 없이 ADFS 직접 연결이면 기본값 `auth_co
 도메인, (E) 내부 CA 인증서, (F) 안정화 스위치는 배포 환경이 특수하거나 문제가
 생길 때만 건드리면 된다.
 
-**왜 DB로 관리하나**: 사내 SSO는 직접 관리하지 않는 시스템이라 "IdP 인증 성공 =
-접근 허용"은 위험하다 — 회사 SSO 계정이 있는 누구나(다른 팀 포함) 자동으로 조회
-권한을 갖게 된다. 그래서 관리자가 볼 수 있는 사람을 직접 등록/관리하는 방식으로
-바꿨다. 또한 조직/부서 정보는 표준 OIDC 클레임이 아니라 IdP마다 다르게 내려주므로
-(또는 아예 안 내려줄 수도 있음), 이름/팀도 클레임을 그대로 믿지 않고 관리자가
-직접 입력해 DB로 관리한다.
+**왜 DB로 관리하나**: 조직/부서 정보는 표준 OIDC 클레임이 아니라 IdP마다 다르게
+내려주므로(또는 아예 안 내려줄 수도 있음), 이름/팀도 클레임을 그대로 믿지 않고
+관리자가 직접 입력해 DB로 관리한다. **편집 권한**(`require_admin`)은 여전히
+`allowed_users.is_admin`이 결정한다 — 회사 SSO 계정이 있다고 누구나 데이터를
+고칠 수 있게 되지는 않는다. 다만 **조회 권한**은 2026-11-11부터 기본적으로
+IdP 인증 성공만으로 허용된다(`SSO_DENY_UNREGISTERED_USERS` 기본값 `false`) —
+실제 운영 전환 과정에서 "일단 사내 SSO 인증만 되면 대시보드는 볼 수 있어야
+한다"는 요구가 확인됐기 때문. role은 3단계: `admin`(등록 + `is_admin=True`,
+배지 "관리자"), `user`(등록 + `is_admin=False`, 배지 "투자담당자"),
+`general`(미등록이지만 IdP 인증 성공, 배지 "일반 사용자" — 관리자 버튼 없음).
+예전처럼 미등록 계정을 완전히 차단하고 싶으면 `SSO_DENY_UNREGISTERED_USERS=true`로
+켠다(이때는 미등록 계정이 `access_denied`로 거부되고, 아래
+`SSO_GUEST_MODE_ON_LOGIN_FAILURE` 폴백도 그대로 적용된다).
 
 - `SSO_ADMIN_ALLOWLIST`는 **브레이크글래스**다 — `allowed_users`를 잘못 건드려도
   (예: 실수로 admin을 전부 지움) 이 목록에 있는 계정은 로그인할 때마다 자동으로
@@ -168,7 +177,18 @@ Keycloak **또는** 브로커 없이 ADFS 직접 연결이면 기본값 `auth_co
   시도조차 없는 모든 첫 방문자가 게스트가 되어 접근 제어가 무의미해진다.
   미등록 계정 거부까지 포함하는 건 "`allowed_users`로 막으려던 사람이 오히려
   게스트로 들어오는" 역설을 감수하는 것 — SSO 로그인이 사내 환경에서 안정적으로
-  검증되면 반드시 다시 꺼야 한다.
+  검증되면 반드시 다시 꺼야 한다. **기본값(`SSO_DENY_UNREGISTERED_USERS=false`)에서는
+  이 폴백의 미등록 계정 쪽이 아예 호출되지 않는다** — 미등록 계정은 이미
+  `role="general"`로 통과되기 때문. `SSO_DENY_UNREGISTERED_USERS=true`로 예전
+  차단 동작을 켠 배포에서만 이 폴백이 다시 의미를 가진다.
+- `SSO_DENY_UNREGISTERED_USERS=true`면 2026-11-11 이전의 엄격한 동작으로
+  되돌아간다 — `allowed_users`에 없는 계정은 IdP 인증에 성공해도 `#access_denied=1`로
+  거부된다(+ 위 `SSO_GUEST_MODE_ON_LOGIN_FAILURE`가 켜져 있으면 그 게스트 폴백도
+  적용). 기본값 `false`에서는 미등록 계정도 `role="general"`로 조회만 허용된다.
+- `SSO_ADMIN_CONTACT_EMAIL`을 채우면, SSO 연동이 안 돼 수동 로그인 게이트가 뜨는
+  화면과 `access_denied`로 막힌 화면 양쪽에 "문의: {메일}" 줄이 노출된다 —
+  사용자가 누구에게 연락해야 하는지 바로 알 수 있게 한다. 비워두면 그 줄 자체가
+  안 보인다(기존 동작과 동일).
 - `SSO_SILENT_LOGIN_ENABLED=false`면, 페이지 로드 시 자동으로 걸던 조용한
   재인증(`prompt=none`, 사내 SSO 세션이 있으면 버튼 없이 바로 연계되는 기능)을
   아예 시도하지 않는다 — 항상 로그인 게이트부터 뜨고, 사용자가 "회사 계정으로

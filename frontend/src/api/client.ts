@@ -133,6 +133,7 @@ export interface AuthModeInfo {
   sso_allow_local_login: boolean
   sso_broker_configured: boolean
   sso_silent_login_enabled: boolean
+  admin_contact_email: string
 }
 
 export function fetchAuthMode(): Promise<AuthModeInfo> {

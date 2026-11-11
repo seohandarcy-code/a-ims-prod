@@ -560,6 +560,45 @@ ADFS 직접 연결이기 때문 — env var가 어떤 이유로든 안 읽혀도
 확인할 것. PDEP의 ConfigMap↔Deployment 배선 문제도 여전히 별개로 미해결이다
 (기본값을 뒤집은 것은 "안전망"이지 원인 해결이 아니다).
 
+### 미등록 SSO 인증 사용자에게 기본 조회 접근 허용으로 정책 완화 (완료, 2026-11-11)
+
+사내 DevOps 플랫폼 환경에서 `AUTH_MODE=sso` 실제 로그인이 검증된 뒤, 운영 전환을
+준비하면서 접근 제어 정책을 다음처럼 조정했다.
+
+**배경**: 위 "DB 기반 접근 제어" 절이 확정했던 "IdP 인증 성공 = 접근 허용이
+아니다"라는 원칙 때문에, `allowed_users`에 등록되지 않은 계정은 사내 SSO 인증에
+성공해도 `#access_denied=1`로 완전히 막혀 있었다. 실제 운영을 시작해보니 "일단
+사내 SSO 인증만 되면 대시보드는 볼 수 있어야 한다"는 요구가 확인됐다 — 다만
+**편집 권한까지 풀겠다는 뜻은 아니다**.
+
+**결정**: 조회 권한과 편집 권한을 분리해서 다룬다.
+- **편집 권한**(`require_admin`)은 변경 없음 — 여전히 `allowed_users.is_admin`이
+  유일하게 결정한다.
+- **조회 권한**은 기본값을 뒤집었다 — `SSO_DENY_UNREGISTERED_USERS`(신규, 기본값
+  `false`)가 `false`인 동안은 `allowed_users`에 없어도 IdP 인증에 성공하면
+  `role="general"`(조회만, 관리자 버튼 없음)로 로그인이 허용된다
+  (`backend/app/api/auth.py`의 `/sso/callback`). `true`로 설정하면 예전의
+  엄격한 차단 동작(+`SSO_GUEST_MODE_ON_LOGIN_FAILURE` 폴백)으로 정확히 되돌아간다
+  — `SSO_FLOW_MODE` 기본값을 뒤집었을 때와 동일한 패턴(새 기본 동작 + 되돌리는
+  명시적 env var)이다.
+- 배지 표시도 3단계로 구체화했다 — `admin`(등록 + `is_admin=True`) "관리자",
+  `user`(등록 + `is_admin=False`) "투자담당자"(신규), `general`(미등록이지만
+  인증 성공) "일반 사용자"(신규). 자동 조용한 재인증(prompt=none)에도 동일하게
+  적용한다 — 인증 자체는 이미 성공한 상태라, 다른 분기들이 silent를 제외하는
+  이유("로그인 시도조차 없는데 접근을 내주면 안 된다")가 여기엔 적용되지 않는다.
+- 로그인이 막히는 화면(수동 로그인 게이트, `access_denied`)에 관리자 연락 메일을
+  표시하는 `SSO_ADMIN_CONTACT_EMAIL`(신규, 기본값 빈 값)도 같이 추가했다.
+
+**영향**: `backend/app/api/auth.py`, `backend/app/schemas/auth.py`,
+`backend/app/config.py`, 프론트 `useAdminAuth.ts`/`App.vue`/`api/client.ts`.
+기존 `test_sso_callback_rejects_unregistered_account`는
+`SSO_DENY_UNREGISTERED_USERS=True`를 명시한
+`test_sso_callback_rejects_unregistered_account_when_deny_flag_enabled`로
+바뀌었고, 기본값(`False`)에서 `role=general`이 발급되는 신규 테스트
+(`test_sso_callback_unregistered_account_defaults_to_general_role`)를 추가했다
+— `backend/tests/test_roles.py`, 전체 113개 통과 확인. `docs/ENV_AND_SECRETS.md`도
+갱신.
+
 ### PDEP 실연동 (예정, 착수 전 확인/검토할 것)
 
 - 사내 SSO 연동이 실제로 필수/권장인지, 프로토콜이 정말 OIDC인지(SAML 등 다른

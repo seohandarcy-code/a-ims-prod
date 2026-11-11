@@ -23,6 +23,9 @@
         <template v-if="isGuest">
           <span class="current-user-guest-tag">게스트 · SSO 로그인 실패</span>
         </template>
+        <template v-else-if="isGeneralUser">
+          <span class="current-user-general-tag">일반 사용자</span>
+        </template>
         <template v-else>
           <span class="current-user-team">{{ userTeam || '팀 미지정' }}</span>
           <span class="current-user-name">{{ userName }}</span>
@@ -30,6 +33,10 @@
             v-if="isAdmin"
             class="current-user-admin-tag"
           >관리자</span>
+          <span
+            v-else
+            class="current-user-role-tag"
+          >투자담당자</span>
         </template>
       </div>
     </header>
@@ -66,6 +73,12 @@
       <p class="login-gate-desc">
         등록되지 않은 계정입니다. 관리자에게 접근 권한 등록을 요청하세요.
       </p>
+      <p
+        v-if="adminContactEmail"
+        class="login-gate-contact"
+      >
+        문의: <a :href="`mailto:${adminContactEmail}`">{{ adminContactEmail }}</a>
+      </p>
     </div>
 
     <div
@@ -74,6 +87,12 @@
     >
       <p class="login-gate-desc">
         이 대시보드는 회사 계정으로 로그인해야 볼 수 있습니다.
+      </p>
+      <p
+        v-if="adminContactEmail"
+        class="login-gate-contact"
+      >
+        문의: <a :href="`mailto:${adminContactEmail}`">{{ adminContactEmail }}</a>
       </p>
       <p
         v-if="ssoError"
@@ -158,6 +177,7 @@ const {
   isAuthed,
   isAdmin,
   isGuest,
+  isGeneralUser,
   userName,
   userTeam,
   ssoRequired,
@@ -201,6 +221,9 @@ const ssoBrokerConfigured = ref(false)
 // 자동 리다이렉트 자체를 가로채는 환경에서 false로 꺼둘 수 있다 — 꺼져
 // 있으면 버튼을 직접 눌러야만 OIDC 흐름이 시작된다(아래 onMounted).
 const ssoSilentLoginEnabled = ref(true)
+// 로그인 게이트/접근거부 화면에 표시할 관리자 연락 메일(app/config.py의
+// SSO_ADMIN_CONTACT_EMAIL). 비어있으면 해당 문구를 아예 숨긴다.
+const adminContactEmail = ref('')
 const fallbackUsername = ref('admin')
 const fallbackPassword = ref('')
 
@@ -230,7 +253,10 @@ const ssoErrorMessage = computed(
 // 로컬 비밀번호 폴백 로그인(SSO_ALLOW_LOCAL_LOGIN)은 userName을 안 채우므로,
 // 실제 SSO로 들어온 세션에서만 배지를 보여준다(둘 다 "관리자"로 보이면 헷갈림).
 const showUserBadge = computed(
-  () => authMode.value === 'sso' && canShowDashboard.value && (!!userName.value || isGuest.value),
+  () =>
+    authMode.value === 'sso' &&
+    canShowDashboard.value &&
+    (!!userName.value || isGuest.value || isGeneralUser.value),
 )
 
 function goToInteractiveLogin(): void {
@@ -253,6 +279,7 @@ onMounted(async () => {
   ssoAllowLocalLogin.value = modeRes.sso_allow_local_login
   ssoBrokerConfigured.value = modeRes.sso_broker_configured
   ssoSilentLoginEnabled.value = modeRes.sso_silent_login_enabled
+  adminContactEmail.value = modeRes.admin_contact_email
 
   if (authMode.value !== 'sso') {
     await loadMeta()
@@ -354,6 +381,24 @@ onMounted(async () => {
   font-weight: 700;
 }
 
+.current-user-role-tag {
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: var(--neutral-soft);
+  color: var(--text-main);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.current-user-general-tag {
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  color: var(--text-subtle);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
 .page-body {
   /*
     SidebarFilters는 이제 FAB + fixed 오버레이 드로어 구조라 문서 흐름에 컬럼을
@@ -405,6 +450,17 @@ onMounted(async () => {
 .login-gate-desc {
   color: var(--text-subtle);
   font-size: 1.05rem;
+}
+
+.login-gate-contact {
+  margin: 0;
+  color: var(--text-subtle);
+  font-size: 0.85rem;
+}
+
+.login-gate-contact a {
+  color: var(--text-main);
+  font-weight: 700;
 }
 
 .sso-error-banner {

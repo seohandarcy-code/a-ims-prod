@@ -30,3 +30,4 @@ class AuthModeResponse(BaseModel):
     sso_allow_local_login: bool = False
     sso_broker_configured: bool = False
     sso_silent_login_enabled: bool = True
+    admin_contact_email: str = ""

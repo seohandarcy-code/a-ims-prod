@@ -200,6 +200,23 @@ SSO_ALLOW_LOCAL_LOGIN = os.getenv("SSO_ALLOW_LOCAL_LOGIN", "").strip().lower() =
 # 검증되면 반드시 다시 끌 것. 기본값 false.
 SSO_GUEST_MODE_ON_LOGIN_FAILURE = os.getenv("SSO_GUEST_MODE_ON_LOGIN_FAILURE", "").strip().lower() == "true"
 
+# 2026-11-11부터 기본값 변경: IdP 인증에는 성공했지만 allowed_users에 등록되지
+# 않은 계정을 더 이상 access_denied로 차단하지 않는다 — 대신 role="general"
+# (조회만 가능, 관리자 버튼 없음, 배지 "일반 사용자")로 통과시킨다. 실제 운영
+# 전환 과정에서 "일단 사내 SSO 인증만 되면 대시보드는 볼 수 있어야 한다"는
+# 요구가 확인됐기 때문 — 편집 권한(require_admin)은 여전히 allowed_users의
+# is_admin 플래그로만 결정되므로 이 변경은 조회 범위에만 영향을 준다. 과거의
+# "IdP 인증 성공 = 접근 허용이면 안 된다"는 원칙(위 access_store.py 설계 근거)을
+# 엄격하게 되돌리고 싶으면 true로 설정 — 이때는 미등록 계정이 다시
+# access_denied로 거부되고(+ SSO_GUEST_MODE_ON_LOGIN_FAILURE가 켜져 있으면
+# 그 폴백도 그대로 적용됨), app/api/auth.py의 /sso/callback 참고.
+SSO_DENY_UNREGISTERED_USERS = os.getenv("SSO_DENY_UNREGISTERED_USERS", "").strip().lower() == "true"
+
+# 로그인 게이트/접근거부 화면에 표시할 관리자 연락 메일 — SSO 연동이 안 되거나
+# (브로커 미설정/통신 실패) 접근이 거부된 사용자가 누구에게 연락해야 하는지
+# 알 수 있게 한다. 자격증명이 아니라 ConfigMap으로 관리(비-Secret).
+SSO_ADMIN_CONTACT_EMAIL = os.getenv("SSO_ADMIN_CONTACT_EMAIL", "").strip()
+
 # 페이지 로드 시 자동으로 조용한 재인증(prompt=none)을 시도할지. 기본값 true
 # (기존 동작 그대로 — 사내 SSO 세션이 있으면 버튼 없이 바로 연계됨). 사내 웹
 # 격리 솔루션(Menlo Security 등)이 이 자동 리다이렉트 자체를 가로채는
