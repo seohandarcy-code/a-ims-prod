@@ -210,3 +210,34 @@ export interface AllowedUserUpdateRequest {
   team: string
   is_admin: boolean
 }
+
+export interface ImportTextRequest {
+  text: string
+}
+
+export interface ImportCheckResponse {
+  ok: boolean
+  errors: string[]
+  row_count: number
+  column_count: number
+  current_row_count: number
+  custom_columns: string[]
+  preview_rows: AdminRawRow[]
+}
+
+export interface ImportCommitResponse {
+  status: string
+  row_count: number
+  backup_file: string
+}
+
+export interface SqlQueryRequest {
+  sql: string
+}
+
+export interface SqlQueryResponse {
+  columns: string[]
+  rows: AdminRawRow[]
+  row_count: number
+  truncated: boolean
+}

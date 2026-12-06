@@ -6,12 +6,16 @@ import type {
   ChangePasswordRequest,
   CommonFilterParams,
   DashboardResponse,
+  ImportCheckResponse,
+  ImportCommitResponse,
   LoginRequest,
   LoginResponse,
   MetaResponse,
   RawDataResponse,
   RowEditRequest,
   RowResponse,
+  SqlQueryRequest,
+  SqlQueryResponse,
   StatusDetailResponse,
   StatusResponse,
 } from '../types/api'
@@ -223,4 +227,40 @@ export function updateAccessUser(
 
 export function deleteAccessUser(ssoId: string, token: string): Promise<StatusResponse> {
   return deleteJson<StatusResponse>(`${API_BASE}/admin/access-users/${encodeURIComponent(ssoId)}`, token)
+}
+
+// 붙여넣기 기반 DB 전체 재시딩("DB 관리" 탭) — 목업→실데이터 교체, 운영 중 데이터
+// 복원 둘 다 같은 기능으로 해결한다(검증된 전체 데이터셋으로 DB를 통째로 교체).
+export function validateAdminImport(text: string, token: string): Promise<ImportCheckResponse> {
+  return postJson<ImportCheckResponse>(`${API_BASE}/admin/import/validate`, { text }, token)
+}
+
+export function commitAdminImport(text: string, token: string): Promise<ImportCommitResponse> {
+  return postJson<ImportCommitResponse>(`${API_BASE}/admin/import/commit`, { text }, token)
+}
+
+// 읽기 전용 SQL 조회("DB 관리" 탭) — SELECT/WITH 단일 문장만 허용된다(서버에서도 재검증).
+export function runAdminSqlQuery(sql: string, token: string): Promise<SqlQueryResponse> {
+  return postJson<SqlQueryResponse>(`${API_BASE}/admin/sql/query`, { sql } satisfies SqlQueryRequest, token)
+}
+
+export async function fetchAdminSqlQueryCsvBlob(sql: string, token: string): Promise<Blob> {
+  const res = await fetch(`${API_BASE}/admin/sql/query/csv`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+    body: JSON.stringify({ sql } satisfies SqlQueryRequest),
+  })
+  if (!res.ok) {
+    throw new ApiError(res.status, `SQL 결과 CSV 다운로드 실패 (${res.status})`)
+  }
+  return res.blob()
+}
+
+// 다른 DB 인스턴스로 복제 가능한 전체 DB SQL 덤프(CREATE TABLE + INSERT) 다운로드.
+export async function fetchAdminSqlDumpBlob(token: string): Promise<Blob> {
+  const res = await fetch(`${API_BASE}/admin/export/sql`, { headers: authHeaders(token) })
+  if (!res.ok) {
+    throw new ApiError(res.status, `전체 SQL 덤프 다운로드 실패 (${res.status})`)
+  }
+  return res.blob()
 }

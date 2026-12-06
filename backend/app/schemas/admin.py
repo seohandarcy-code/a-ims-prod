@@ -31,3 +31,34 @@ class RowResponse(BaseModel):
 class AddColumnRequest(BaseModel):
     name: str
     type: Literal["text", "money", "date"] = "text"
+
+
+class ImportTextRequest(BaseModel):
+    text: str
+
+
+class ImportCheckResponse(BaseModel):
+    ok: bool
+    errors: list[str]
+    row_count: int
+    column_count: int
+    current_row_count: int
+    custom_columns: list[str]
+    preview_rows: list[dict[str, str]]
+
+
+class ImportCommitResponse(BaseModel):
+    status: str
+    row_count: int
+    backup_file: str
+
+
+class SqlQueryRequest(BaseModel):
+    sql: str
+
+
+class SqlQueryResponse(BaseModel):
+    columns: list[str]
+    rows: list[dict[str, str]]
+    row_count: int
+    truncated: bool

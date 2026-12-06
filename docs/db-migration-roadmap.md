@@ -62,6 +62,37 @@
   바꿨다 — 여러 서버가 전부 같은 잘 알려진 기본 비밀번호를 공유하지 않도록.
   상세는 `docs/ENV_AND_SECRETS.md`와 `README.md` "환경변수와 Secret" 절 참고.
 
+### 관리자 화면 DB 관리 도구 3종 — 붙여넣기 재시딩 / SQL 조회 / 전체 SQL 덤프 (완료, 2026-11-11)
+
+사내망에 운영 버전을 이식한 뒤 "목업 데이터를 실제 데이터로 교체"하거나 "운영 중
+데이터가 틀어졌을 때 로컬에서 고친 뒤 다시 반영"하려는데, 기존에 있던 유일한
+재시딩 경로(`backend/scripts/reseed_from_dat.py`)는 운영 서버에 셸/파일시스템
+접근이 있어야만 쓸 수 있어 사내망 배포에서는 막혀 있었다. 관리자 화면에서 바로
+쓸 수 있는 웹 기반 경로를 추가했다 — 파일 업로드가 아니라 **텍스트 붙여넣기**
+방식을 택했다(오너 선호).
+
+- **붙여넣기 기반 DB 전체 재시딩**(`POST /api/v1/admin/import/validate`,
+  `POST /api/v1/admin/import/commit`) — "dat 백업 다운로드"로 받은 것과 같은
+  형식의 텍스트를 그대로 붙여넣으면, 기존 `app/data/normalize.py.normalize_data()`
+  (필수 39개 컬럼 검증)와 NO 중복 체크로 먼저 미리보기/검증하고, 통과해야만
+  저장(DB 전체 교체)이 가능하다. 저장 직전 상태는 `backend/data/backups/`에
+  타임스탬프 `.dat`(+타입 json)로 자동 백업된다(새 교체 경로를 만들지 않고
+  `app/db/seed.py.replace_all_from_dataframe()`을 그대로 재사용 — 최초
+  시딩/CLI 재시딩/되돌리기가 이미 공유하던 그 함수).
+- **읽기 전용 SQL 조회**(`POST /api/v1/admin/sql/query`, `/sql/query/csv`) —
+  `SELECT`/`WITH` 단일 문장만 허용(세미콜론 2문장·DML/DDL 키워드는 거부).
+  결과는 화면에서 최대 1000행까지 보이고, 전체는 CSV로 내려받는다.
+- **전체 DB SQL 덤프**(`GET /api/v1/admin/export/sql`) — 다른 DB 인스턴스로
+  복제하기 위한 `CREATE TABLE`+`INSERT` 텍스트. `pg_dump` 등 외부 바이너리에
+  의존하지 않고 SQLAlchemy Core(`literal_binds` 컴파일)로 만들어 SQLite/
+  PostgreSQL 어느 쪽 engine이든 동일 코드로 동작한다(`app/db/sql_dump.py`).
+- 셸 접근이 있는 로컬 개발 환경에서는 기존 `reseed_from_dat.py` CLI를 계속
+  써도 된다 — 이번 추가는 병행 운영이고 기존 경로를 대체하지 않는다.
+- 감사 로그(누가 교체/조회했는지)는 세션에 사용자 식별자가 안 묶여 있어
+  (`AdminAuthStore`가 token→만료시각만 저장) "교체가 일어났다"는 로그는 남기지만
+  "누가"까지는 이번 범위에 포함하지 않았다 — 필요해지면 SSO 세션에 sso_id를
+  함께 저장하는 별도 작업으로 확장.
+
 ### PDEP 실연동 (예정, 착수 전 확인/검토할 것)
 
 - **접속 정보**: 사내 PDEP이 제공하는 PostgreSQL 인스턴스 주소/자격증명/버전
