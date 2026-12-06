@@ -93,6 +93,52 @@
   "누가"까지는 이번 범위에 포함하지 않았다 — 필요해지면 SSO 세션에 sso_id를
   함께 저장하는 별도 작업으로 확장.
 
+### SQL 콘솔 DB 레벨 하드닝 + 덤프 dialect 고정 + 테이블 브라우저 + 증분 병합 가져오기 (완료, 2026-12-06)
+
+같은 저자의 후속 프로젝트 `eflms-prod`(FastAPI+Vue, 동일한 관리자 DB 관리 패턴)가
+위 3종 도구를 운영하며 개선한 내용을 비교·반영했다 — 실제로 `eflms-prod` 쪽
+주석이 "a-ims-prod가 실제 ADFS 연동 중 겪은 문제를 보고 추가한 패턴"이라고
+언급하는, A-IMS_prod를 먼저 만들고 운영하면서 발견한 문제를 후속 프로젝트에서
+개선한 관계다.
+
+- **SQL 콘솔을 키워드 블랙리스트에서 DB 레벨 강제로 교체**(`app/db/sql_query.py`) —
+  기존에는 `SELECT`/`WITH`로 시작하는지, 금지 키워드가 섞여 있는지만 문자열로
+  검사해(테이블 허용 목록 없음, 실행 시간 제한 없음) `allowed_users`(SSO
+  접근권한)·`backup_snapshot`(과거 전체 데이터 JSON)까지 그대로 조회할 수
+  있었다. 이제 허용 테이블 목록(`investment_rows`/`custom_column_defs`/
+  `custom_column_values`, 위 두 테이블 제외)을 SQLite는 별도 읽기전용 연결 +
+  `set_authorizer` + `EXPLAIN` opcode 검사로, PostgreSQL은
+  `SET TRANSACTION READ ONLY` + `EXPLAIN (FORMAT JSON)` 실행계획의 Relation
+  Name 검사로 양쪽 DB에서 동일하게 강제한다. SQL 길이 제한(1만자)과 5초
+  실행 타임아웃도 추가. **로컬 PostgreSQL(`ims_dev`/`ims_dev_test`)에 실제로
+  연결해 `SELECT * FROM allowed_users`가 거부되는지 직접 확인함** — 처음 구현
+  시 PostgreSQL 경로에 허용 목록 검사를 빠뜨려 통과되는 버그가 있었고, 로컬
+  PostgreSQL 대상 수동 검증으로 바로 발견·수정했다(SQLite 전용 테스트만으로는
+  못 잡는 종류의 버그).
+- **SQL 덤프가 항상 PostgreSQL dialect로 컴파일**(`app/db/sql_dump.py`) — 기존엔
+  연결된 엔진(로컬 SQLite)의 dialect로 컴파일해, 로컬에서 뽑은 덤프가 SQLite
+  문법이 되어 "다른 DB 인스턴스로 복제"라는 원래 목적대로 PostgreSQL에 못
+  쓰는 버그가 있었다. `sqlalchemy.dialects.postgresql.dialect()`로 고정해
+  수정. 로컬 PostgreSQL(`ims_dev_test`)에 실제로 덤프를 복원해 행 수·타입
+  (`allowed_users.is_admin` Boolean 포함)이 원본과 일치하는지 확인함.
+- **테이블 브라우저**(`GET /api/v1/admin/tables`, `/admin/tables/{name}`, 관리자
+  전용) — SQL을 몰라도 허용 테이블을 페이지 단위로 조회하는 화면. SQL 콘솔과
+  같은 허용 목록을 공유하는 단일 소스(`SQL_ALLOWED_TABLES`).
+- **증분 병합(upsert) 가져오기 모드**(`POST /api/v1/admin/import/merge/validate`,
+  `/import/merge/commit`) — 기존 "전체 교체"(삭제 후 전부 재삽입)와 공존하는
+  선택적 모드. 붙여넣은 행의 NO가 DB에 있으면 갱신, 없으면 추가하고,
+  붙여넣지 않은 기존 행은 삭제하지 않는다(순수 upsert) — 일부 행만 고쳐서
+  다시 반영하는 일상적 편집에 전체 교체보다 적합하다. 신규 컬럼은 전체교체의
+  `extra_headers` 처리와 동일하게 기본 `text` 타입으로 자동 등록된다. 검증
+  단계에서 행별로 추가/갱신을 미리 보여준다.
+- 테이블 브라우저 조회 권한은 관리자 전용으로 한정했다 — `eflms-prod`는 일반
+  사용자(비관리자)에게도 테이블 조회를 열어주지만, A-IMS_prod의 "관리자
+  화면=관리자 전용"이라는 현재 권한 경계는 바꾸지 않기로 결정(오너 확인).
+- PostgreSQL 전용 읽기 전용 DB 계정 분리는 `eflms-prod` 자신도 아직 미해결로
+  남겨둔 상태라(`DEPLOY_PDEP.md`) 이번 범위에는 포함하지 않았다 — 위 SQL 콘솔
+  하드닝은 애플리케이션 레벨 강제이고, DB 계정 자체의 읽기 전용 분리는 별도
+  방어선으로 남아있다.
+
 ### PDEP 실연동 (예정, 착수 전 확인/검토할 것)
 
 - **접속 정보**: 사내 PDEP이 제공하는 PostgreSQL 인스턴스 주소/자격증명/버전
