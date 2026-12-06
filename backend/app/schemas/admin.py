@@ -53,6 +53,32 @@ class ImportCommitResponse(BaseModel):
     backup_file: str
 
 
+class RowActionResponse(BaseModel):
+    row_number: int
+    no: str
+    action: Literal["추가", "갱신"]
+
+
+class MergeCheckResponse(BaseModel):
+    ok: bool
+    errors: list[str]
+    row_count: int
+    column_count: int
+    custom_columns: list[str]
+    preview_rows: list[dict[str, str]]
+    row_actions: list[RowActionResponse]
+    insert_count: int
+    update_count: int
+
+
+class MergeCommitResponse(BaseModel):
+    status: str
+    inserted: int
+    updated: int
+    new_columns: list[str]
+    backup_file: str
+
+
 class SqlQueryRequest(BaseModel):
     sql: str
 
@@ -62,3 +88,16 @@ class SqlQueryResponse(BaseModel):
     rows: list[dict[str, str]]
     row_count: int
     truncated: bool
+
+
+class TableListResponse(BaseModel):
+    tables: list[str]
+
+
+class TablePageResponse(BaseModel):
+    table_name: str
+    columns: list[str]
+    rows: list[dict[str, str]]
+    total: int
+    page: int
+    page_size: int

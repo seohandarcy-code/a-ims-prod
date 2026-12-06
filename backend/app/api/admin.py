@@ -9,8 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
-from sqlalchemy import text as sa_text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import func, select
 
 from app.api.deps import require_admin
 from app.config import DATA_DIR
@@ -20,62 +19,33 @@ from app.data.store import DataStore, InvalidFieldError, RowNotFoundError, get_s
 from app.db.engine import engine
 from app.db.export import export_to_dat, fetch_raw_dataframe
 from app.db.import_check import check_import_dataframe
+from app.db.import_merge import check_import_merge
+from app.db.models import metadata
 from app.db.seed import replace_all_from_dataframe
 from app.db.sql_dump import generate_full_sql_dump
+from app.db.sql_query import SQL_ALLOWED_TABLES, SqlQueryError, run_select_sql
 from app.schemas.admin import (
     AddColumnRequest,
     ImportCheckResponse,
     ImportCommitResponse,
     ImportTextRequest,
+    MergeCheckResponse,
+    MergeCommitResponse,
     RawDataResponse,
+    RowActionResponse,
     RowColumn,
     RowEditRequest,
     RowResponse,
     SqlQueryRequest,
     SqlQueryResponse,
+    TableListResponse,
+    TablePageResponse,
 )
 from app.schemas.auth import StatusResponse
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"], dependencies=[Depends(require_admin)])
-
-_SQL_ROW_LIMIT = 1000
-_BLOCKED_SQL_KEYWORDS = (
-    "insert", "update", "delete", "drop", "alter", "create",
-    "attach", "detach", "pragma", "replace", "truncate", "grant", "revoke", "vacuum",
-)
-
-
-def _ensure_select_only(sql: str) -> str:
-    """읽기 전용 조회 화면용 안전장치 — SELECT/WITH 단일 문장만 허용한다.
-
-    관리자 전용 기능이라 DB 드라이버 레벨 read-only 트랜잭션까지는 두지 않고
-    키워드 기반으로 막는다(이번 범위에서는 충분하다고 판단).
-    """
-    stripped = sql.strip().rstrip(";").strip()
-    if not stripped:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="SQL을 입력하세요.")
-    if ";" in stripped:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="한 번에 하나의 SELECT 문만 실행할 수 있습니다."
-        )
-
-    first_word = stripped.split(None, 1)[0].lower()
-    if first_word not in ("select", "with"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="SELECT(또는 WITH) 조회만 허용됩니다."
-        )
-
-    lowered = f" {stripped.lower()} "
-    for keyword in _BLOCKED_SQL_KEYWORDS:
-        if f" {keyword} " in lowered or f" {keyword}(" in lowered:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"허용되지 않는 키워드가 포함되어 있습니다: {keyword}",
-            )
-
-    return stripped
 
 
 def _parse_import_text(text_value: str) -> Any:
@@ -275,50 +245,128 @@ def commit_import(payload: ImportTextRequest, store: DataStore = Depends(get_sto
     return ImportCommitResponse(status="ok", row_count=result.row_count, backup_file=backup_path.name)
 
 
+@router.post("/import/merge/validate", response_model=MergeCheckResponse)
+def validate_merge_import(payload: ImportTextRequest, store: DataStore = Depends(get_store)) -> MergeCheckResponse:
+    """붙여넣은 텍스트를 증분 병합(upsert)으로 반영해도 안전한지 미리 검증하고, 행별 추가/갱신을 미리 보여준다."""
+    df = _parse_import_text(payload.text)
+    result = check_import_merge(df, store.get_raw_df())
+
+    return MergeCheckResponse(
+        ok=result.ok,
+        errors=result.errors,
+        row_count=result.row_count,
+        column_count=result.column_count,
+        custom_columns=result.custom_columns,
+        preview_rows=result.preview_rows,
+        row_actions=[
+            RowActionResponse(row_number=a.row_number, no=a.no, action=a.action) for a in result.row_actions
+        ],
+        insert_count=result.insert_count,
+        update_count=result.update_count,
+    )
+
+
+@router.post("/import/merge/commit", response_model=MergeCommitResponse)
+def commit_merge_import(payload: ImportTextRequest, store: DataStore = Depends(get_store)) -> MergeCommitResponse:
+    """검증을 통과한 붙여넣기 텍스트를 증분 병합(upsert)으로 반영한다 — 전체 교체(/import/commit)와 달리 삭제는 하지 않는다."""
+    df = _parse_import_text(payload.text)
+    result = check_import_merge(df, store.get_raw_df())
+
+    if not result.ok:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="; ".join(result.errors))
+
+    backups_dir = DATA_DIR / "backups"
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    backup_path = backups_dir / f"{timestamp}.dat"
+    types_path = backups_dir / f"{timestamp}.types.json"
+    export_to_dat(backup_path, types_path)
+
+    merge_result = store.merge_from_dataframe(df)
+
+    logger.info(
+        "관리자 데이터 병합 가져오기 완료: 추가=%d, 갱신=%d, 신규컬럼=%s, 반영 전 상태 백업=%s",
+        merge_result.inserted,
+        merge_result.updated,
+        merge_result.new_columns,
+        backup_path.name,
+    )
+
+    return MergeCommitResponse(
+        status="ok",
+        inserted=merge_result.inserted,
+        updated=merge_result.updated,
+        new_columns=merge_result.new_columns,
+        backup_file=backup_path.name,
+    )
+
+
 def _stringify_row(row: dict[str, Any]) -> dict[str, str]:
     return {str(k): "" if v is None else str(v) for k, v in row.items()}
 
 
 @router.post("/sql/query", response_model=SqlQueryResponse)
 def run_sql_query(payload: SqlQueryRequest) -> SqlQueryResponse:
-    """읽기 전용 SQL 조회 — SELECT/WITH 단일 문장만 허용, 결과는 최대 1000행까지 반환한다."""
-    sql = _ensure_select_only(payload.sql)
-
+    """읽기 전용 SQL 조회 — 허용 테이블만, 최대 1000행, 5초 제한(app/db/sql_query.py)."""
     try:
-        with engine.connect() as conn:
-            result = conn.execute(sa_text(sql))
-            columns = list(result.keys())
-            fetched = result.mappings().fetchmany(_SQL_ROW_LIMIT + 1)
-    except SQLAlchemyError as exc:
-        raise HTTPException(status_code=400, detail=f"SQL 실행 오류: {exc}") from exc
+        result = run_select_sql(engine, payload.sql)
+    except SqlQueryError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    truncated = len(fetched) > _SQL_ROW_LIMIT
-    rows = [_stringify_row(dict(row)) for row in fetched[:_SQL_ROW_LIMIT]]
+    rows = [_stringify_row(dict(zip(result.columns, row))) for row in result.rows]
 
-    return SqlQueryResponse(columns=columns, rows=rows, row_count=len(rows), truncated=truncated)
+    return SqlQueryResponse(columns=result.columns, rows=rows, row_count=result.row_count, truncated=result.truncated)
 
 
 @router.post("/sql/query/csv")
 def run_sql_query_csv(payload: SqlQueryRequest) -> Response:
     """SQL 조회 결과를 행 수 제한 없이 재실행해 CSV로 다운로드한다."""
-    sql = _ensure_select_only(payload.sql)
-
     try:
-        with engine.connect() as conn:
-            result = conn.execute(sa_text(sql))
-            columns = list(result.keys())
-            rows = result.mappings().fetchall()
-    except SQLAlchemyError as exc:
-        raise HTTPException(status_code=400, detail=f"SQL 실행 오류: {exc}") from exc
+        result = run_select_sql(engine, payload.sql, max_rows=10_000_000)
+    except SqlQueryError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow(columns)
-    for row in rows:
-        writer.writerow(["" if v is None else v for v in row.values()])
+    writer.writerow(result.columns)
+    for row in result.rows:
+        writer.writerow(["" if v is None else v for v in row])
 
     return Response(
         content=buffer.getvalue().encode("utf-8-sig"),
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="sql_query_result.csv"'},
+    )
+
+
+@router.get("/tables", response_model=TableListResponse)
+def list_tables() -> TableListResponse:
+    """SQL 콘솔과 동일한 허용 테이블 목록을 반환한다(app/db/sql_query.py의 단일 소스)."""
+    return TableListResponse(tables=list(SQL_ALLOWED_TABLES))
+
+
+@router.get("/tables/{table_name}", response_model=TablePageResponse)
+def get_table_page(table_name: str, page: int = 1, page_size: int = 50) -> TablePageResponse:
+    """허용 목록 테이블을 페이지 단위로 조회한다 — SQL을 몰라도 테이블을 들여다볼 수 있게 한다."""
+    if table_name not in SQL_ALLOWED_TABLES:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"조회할 수 없는 테이블입니다: {table_name}")
+
+    table = metadata.tables[table_name]
+    page = max(1, page)
+    page_size = max(1, min(page_size, 200))
+    offset = (page - 1) * page_size
+
+    with engine.connect() as conn:
+        total = conn.execute(select(func.count()).select_from(table)).scalar_one()
+        result = conn.execute(select(table).offset(offset).limit(page_size))
+        columns = list(result.keys())
+        rows = [_stringify_row(dict(row)) for row in result.mappings().all()]
+
+    return TablePageResponse(
+        table_name=table_name,
+        columns=columns,
+        rows=rows,
+        total=total or 0,
+        page=page,
+        page_size=page_size,
     )

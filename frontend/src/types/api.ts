@@ -241,3 +241,42 @@ export interface SqlQueryResponse {
   row_count: number
   truncated: boolean
 }
+
+export interface TableListResponse {
+  tables: string[]
+}
+
+export interface TablePageResponse {
+  table_name: string
+  columns: string[]
+  rows: AdminRawRow[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface RowActionResponse {
+  row_number: number
+  no: string
+  action: '추가' | '갱신'
+}
+
+export interface MergeCheckResponse {
+  ok: boolean
+  errors: string[]
+  row_count: number
+  column_count: number
+  custom_columns: string[]
+  preview_rows: AdminRawRow[]
+  row_actions: RowActionResponse[]
+  insert_count: number
+  update_count: number
+}
+
+export interface MergeCommitResponse {
+  status: string
+  inserted: number
+  updated: number
+  new_columns: string[]
+  backup_file: string
+}

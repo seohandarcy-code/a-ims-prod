@@ -10,6 +10,8 @@ import type {
   ImportCommitResponse,
   LoginRequest,
   LoginResponse,
+  MergeCheckResponse,
+  MergeCommitResponse,
   MetaResponse,
   RawDataResponse,
   RowEditRequest,
@@ -18,6 +20,8 @@ import type {
   SqlQueryResponse,
   StatusDetailResponse,
   StatusResponse,
+  TableListResponse,
+  TablePageResponse,
 } from '../types/api'
 
 const API_BASE = `${import.meta.env.VITE_API_BASE_URL ?? ''}/api/v1`
@@ -263,4 +267,32 @@ export async function fetchAdminSqlDumpBlob(token: string): Promise<Blob> {
     throw new ApiError(res.status, `전체 SQL 덤프 다운로드 실패 (${res.status})`)
   }
   return res.blob()
+}
+
+// 테이블 둘러보기("DB 관리" 탭) — SQL 콘솔과 같은 허용 테이블 목록을 페이지 단위로 조회한다.
+export function fetchAdminTableList(token: string): Promise<TableListResponse> {
+  return authedJson<TableListResponse>(`${API_BASE}/admin/tables`, token)
+}
+
+export function fetchAdminTablePage(
+  tableName: string,
+  page: number,
+  pageSize: number,
+  token: string,
+): Promise<TablePageResponse> {
+  const search = new URLSearchParams({ page: String(page), page_size: String(pageSize) })
+  return authedJson<TablePageResponse>(
+    `${API_BASE}/admin/tables/${encodeURIComponent(tableName)}?${search.toString()}`,
+    token,
+  )
+}
+
+// 증분 병합(upsert) 가져오기("DB 관리" 탭) — 전체교체(/import/validate·commit)와 공존하는
+// 선택적 모드. NO가 있으면 갱신, 없으면 추가하고, 붙여넣지 않은 기존 행은 지우지 않는다.
+export function validateAdminMergeImport(text: string, token: string): Promise<MergeCheckResponse> {
+  return postJson<MergeCheckResponse>(`${API_BASE}/admin/import/merge/validate`, { text }, token)
+}
+
+export function commitAdminMergeImport(text: string, token: string): Promise<MergeCommitResponse> {
+  return postJson<MergeCommitResponse>(`${API_BASE}/admin/import/merge/commit`, { text }, token)
 }

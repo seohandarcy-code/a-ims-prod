@@ -22,6 +22,7 @@ import json
 import logging
 import re
 import threading
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import pandas as pd
@@ -62,8 +63,22 @@ class InvalidFieldError(RuntimeError):
     pass
 
 
+@dataclass
+class MergeResult:
+    inserted: int = 0
+    updated: int = 0
+    new_columns: list[str] = field(default_factory=list)
+
+
 def _split_multi(value: object) -> list[str]:
     return [token for token in re.split(r"[/|;]+", str(value or "")) if token.strip()]
+
+
+def _to_no_int(value: object) -> int | None:
+    try:
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError):
+        return None
 
 
 def _validate_fields(
@@ -375,6 +390,91 @@ class DataStore:
                     )
 
             self._load_locked()
+
+    def merge_from_dataframe(self, df: pd.DataFrame) -> MergeResult:
+        """증분 병합(upsert) — 붙여넣은 행의 NO가 현재 DB에 있으면 갱신, 없으면 추가한다.
+
+        전체 교체(app/db/seed.py.replace_all_from_dataframe)와 달리 삭제는
+        하지 않는다 — DB에 있지만 붙여넣은 내용에 없는 기존 행은 그대로
+        남는다(순수 upsert, eflms-prod의 replace=False 기본 동작과 동일한
+        안전장치). 붙여넣은 내용에만 있는 새 컬럼은 전체 교체의 extra_headers
+        처리와 동일하게 기본 "text" 타입으로 자동 등록한다.
+        """
+        no_col = COL["no"]
+
+        with self._lock:
+            if self._raw_df is None:
+                self._load_locked()
+
+            raw_df = self._raw_df
+            assert raw_df is not None
+
+            new_columns = [
+                c for c in df.columns if c not in HEADER_TO_KEY and c != no_col and c not in raw_df.columns
+            ]
+
+            self._backup_before_write()
+
+            existing_nos = set(pd.to_numeric(raw_df[no_col], errors="coerce").dropna().astype(int).tolist())
+            inserted = 0
+            updated = 0
+
+            with engine.begin() as conn:
+                for col in new_columns:
+                    conn.execute(insert(custom_column_defs), {"key": col, "col_type": "text"})
+                    if existing_nos:
+                        conn.execute(
+                            insert(custom_column_values),
+                            [{"row_no": no, "column_key": col, "value": ""} for no in existing_nos],
+                        )
+
+                for _, row in df.iterrows():
+                    row_dict = row.to_dict()
+                    no_num = _to_no_int(row_dict.get(no_col))
+
+                    core_values = {
+                        HEADER_TO_KEY[h]: ("" if pd.isna(v) else str(v))
+                        for h, v in row_dict.items()
+                        if h in HEADER_TO_KEY and h != no_col
+                    }
+                    custom_values = {
+                        h: ("" if pd.isna(v) else str(v))
+                        for h, v in row_dict.items()
+                        if h not in HEADER_TO_KEY and h != no_col
+                    }
+
+                    if no_num is not None and no_num in existing_nos:
+                        conn.execute(
+                            update(investment_rows).where(investment_rows.c.no == no_num).values(**core_values)
+                        )
+                        for key, value in custom_values.items():
+                            conn.execute(
+                                update(custom_column_values)
+                                .where(
+                                    custom_column_values.c.row_no == no_num,
+                                    custom_column_values.c.column_key == key,
+                                )
+                                .values(value=value)
+                            )
+                        updated += 1
+                    else:
+                        if no_num is None:
+                            no_num = (max(existing_nos) + 1) if existing_nos else 1
+                        conn.execute(insert(investment_rows), {"no": no_num, **core_values})
+                        if custom_values:
+                            conn.execute(
+                                insert(custom_column_values),
+                                [
+                                    {"row_no": no_num, "column_key": k, "value": v}
+                                    for k, v in custom_values.items()
+                                ],
+                            )
+                        existing_nos.add(no_num)
+                        inserted += 1
+
+            self._load_locked()
+
+            return MergeResult(inserted=inserted, updated=updated, new_columns=new_columns)
 
     def delete_column(self, key: str) -> None:
         with self._lock:
