@@ -21,6 +21,7 @@ class FilterOptions(BaseModel):
 
 
 class MetaResponse(BaseModel):
+    year: int
     current_month: int
     current_label: str
     team_name: str
@@ -37,6 +38,7 @@ class MetaResponse(BaseModel):
 
 
 class DashboardResponse(BaseModel):
+    year: int
     selected_org: str
     org_options: list[str]
     executive_kpi: dict[str, Any]

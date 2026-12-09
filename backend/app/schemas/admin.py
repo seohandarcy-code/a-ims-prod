@@ -101,3 +101,14 @@ class TablePageResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class WbsSummaryRequest(BaseModel):
+    text: str
+
+
+class WbsSummaryResponse(BaseModel):
+    columns: list[str]
+    rows: list[dict[str, object]]
+    row_count: int
+    ignored_row_count: int

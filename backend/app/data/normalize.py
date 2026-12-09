@@ -18,7 +18,7 @@ class MissingColumnsError(RuntimeError):
         super().__init__(f"필수 컬럼이 누락되었습니다: {', '.join(missing_cols)}")
 
 
-def normalize_data(df: pd.DataFrame) -> pd.DataFrame:
+def normalize_data(df: pd.DataFrame, year: int = CURRENT_YEAR) -> pd.DataFrame:
     df = df.copy()
 
     required_cols = list(COL.values())
@@ -70,13 +70,13 @@ def normalize_data(df: pd.DataFrame) -> pd.DataFrame:
         df[COL["po_amount"]] - df[COL["executed_amount"]]
     ).clip(lower=0)
 
-    df["심의예정월_숫자"] = df[COL["leader_plan_month"]].map(extract_month)
-    df["심의진행월_숫자"] = df[COL["review_month"]].map(extract_month)
+    df["심의예정월_숫자"] = df[COL["leader_plan_month"]].map(lambda v: extract_month(v, year))
+    df["심의진행월_숫자"] = df[COL["review_month"]].map(lambda v: extract_month(v, year))
 
     return df
 
 
-def infer_current_month(df: pd.DataFrame) -> int:
+def infer_current_month(df: pd.DataFrame, year: int = CURRENT_YEAR) -> int:
     if CURRENT_MONTH_OVERRIDE is not None and 1 <= CURRENT_MONTH_OVERRIDE <= 12:
         return CURRENT_MONTH_OVERRIDE
 
@@ -88,14 +88,14 @@ def infer_current_month(df: pd.DataFrame) -> int:
 
     if COL["review_month"] in df.columns:
         for value in df[COL["review_month"]]:
-            month = extract_month(value)
+            month = extract_month(value, year)
 
             if month is not None:
                 months.append(month)
 
     if COL["leader_date"] in df.columns:
         for value in df[COL["leader_date"]]:
-            month = extract_month(value)
+            month = extract_month(value, year)
 
             if month is not None:
                 months.append(month)

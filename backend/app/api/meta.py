@@ -42,10 +42,11 @@ def get_meta(
         team_name = PJT_TOTAL_LABEL
 
     return MetaResponse(
+        year=store.year,
         current_month=store.get_current_month(),
         current_label=store.get_current_label(),
         team_name=team_name,
-        dashboard_title="Investment Management Dashboard '26",
+        dashboard_title=f"Investment Management Dashboard '{str(store.year)[-2:]}",
         filter_options=filter_options,
         org_options=[PJT_TOTAL_LABEL] + filter_options.org,
         org_tree=org_tree,

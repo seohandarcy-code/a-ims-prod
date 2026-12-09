@@ -28,7 +28,11 @@ def test_seed_if_empty_is_noop_when_db_already_has_data():
     seed_if_empty()
 
     with engine.begin() as conn:
-        conn.execute(update(investment_rows).where(investment_rows.c.no == 1).values(org="시드후변경"))
+        conn.execute(
+            update(investment_rows)
+            .where(investment_rows.c.연도 == 2026, investment_rows.c.no == 1)
+            .values(org="시드후변경")
+        )
 
     seed_if_empty()  # 이미 데이터가 있으므로 재시딩되면 안 된다 (덮어쓰면 방금 바꾼 값이 사라짐)
 
@@ -43,7 +47,7 @@ def test_export_to_dat_round_trip(tmp_path):
     with engine.begin() as conn:
         conn.execute(delete(custom_column_values))
         conn.execute(delete(custom_column_defs))
-        conn.execute(insert(custom_column_defs), {"key": "테스트컬럼", "col_type": "text"})
+        conn.execute(insert(custom_column_defs), {"연도": 2026, "key": "테스트컬럼", "col_type": "text"})
 
     raw_df_before, custom_types_before = fetch_raw_dataframe()
 

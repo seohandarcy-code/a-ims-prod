@@ -41,7 +41,7 @@ if "DATABASE_URL" not in os.environ:
 import pytest  # noqa: E402
 
 from app.auth.state import DEFAULT_PASSWORD, admin_auth_store  # noqa: E402
-from app.data.store import data_store  # noqa: E402
+from app.data.store import reset_all_stores_for_tests  # noqa: E402
 from app.db.engine import engine  # noqa: E402
 from app.db.models import (  # noqa: E402
     allowed_users,
@@ -73,12 +73,7 @@ def _reset_admin_state():
         admin_auth_store._fail_count = 0
         admin_auth_store._locked_until = 0.0
 
-    data_store._raw_df = None
-    data_store._df = None
-    data_store._current_month = None
-    data_store._current_label = None
-    data_store._ready = False
-    data_store._custom_column_types = {}
+    reset_all_stores_for_tests()
 
     yield
 

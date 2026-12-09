@@ -5,8 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api import access, admin, auth, dashboard, meta, status_detail
-from app.config import CORS_ORIGINS, SESSION_COOKIE_SECURE, SESSION_SECRET_KEY
-from app.data.store import data_store
+from app.config import AVAILABLE_YEARS, CORS_ORIGINS, SESSION_COOKIE_SECURE, SESSION_SECRET_KEY
+from app.data.store import get_store
 from app.logging_config import configure_logging
 
 configure_logging()
@@ -33,7 +33,8 @@ app.add_middleware(SessionMiddleware, secret_key=SESSION_SECRET_KEY, https_only=
 def on_startup() -> None:
     logger.info("애플리케이션 시작")
     try:
-        data_store.load()
+        for year in AVAILABLE_YEARS:
+            get_store(year).load()
     except Exception:
         logger.exception("시작 시 데이터 로드 실패")
         raise
@@ -52,7 +53,7 @@ def health_live() -> dict[str, str]:
 
 @app.get("/health/ready")
 def health_ready(response: Response) -> dict[str, str]:
-    if not data_store.is_ready:
+    if not all(get_store(year).is_ready for year in AVAILABLE_YEARS):
         response.status_code = 503
         return {"status": "not_ready"}
     return {"status": "ready"}

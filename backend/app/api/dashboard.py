@@ -118,6 +118,7 @@ def get_dashboard(
     monthly_flow = monthly_compare_records(org_filtered_df, current_month) if not org_filtered_df.empty else []
 
     return DashboardResponse(
+        year=store.year,
         selected_org=selected_org,
         org_options=org_options,
         executive_kpi=executive_kpi,

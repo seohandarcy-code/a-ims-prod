@@ -26,8 +26,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import pandas as pd
+from fastapi import Query
 from sqlalchemy import delete, insert, select, update
 
+from app.config import CURRENT_YEAR
 from app.data.columns import COL, HEADER_TO_KEY, MONEY_COLS, PROGRESS_PAIRS
 from app.data.normalize import infer_current_month, normalize_data
 from app.db.engine import engine
@@ -127,7 +129,15 @@ def _validate_column_name(name: str, raw_df: pd.DataFrame) -> None:
 
 
 class DataStore:
-    def __init__(self) -> None:
+    """특정 연도 하나의 투자 데이터를 메모리에 캐시하는 저장소.
+
+    2026-12-09부터 연도별로 독립된 인스턴스를 둔다(아래 모듈 레벨 `get_store(year)`
+    레지스트리) — 26년 데이터를 아무리 바꿔도 27년 인스턴스는 전혀 영향받지 않고,
+    그 반대도 마찬가지다.
+    """
+
+    def __init__(self, year: int = CURRENT_YEAR) -> None:
+        self.year = year
         self._lock = threading.Lock()
         self._raw_df: pd.DataFrame | None = None
         self._df: pd.DataFrame | None = None
@@ -149,17 +159,17 @@ class DataStore:
 
     def _load_locked(self) -> None:
         """self._lock을 이미 쥐고 있는 상태에서 호출한다(재진입 금지)."""
-        logger.info("데이터 로드 시작 (DB)")
+        logger.info("데이터 로드 시작 (DB, %s년)", self.year)
         try:
-            seed_if_empty()
-            raw_df, custom_types = fetch_raw_dataframe()
-            normalized_df = normalize_data(raw_df)
-            current_month = infer_current_month(normalized_df)
+            seed_if_empty(self.year)
+            raw_df, custom_types = fetch_raw_dataframe(self.year)
+            normalized_df = normalize_data(raw_df, self.year)
+            current_month = infer_current_month(normalized_df, self.year)
 
             self._raw_df = raw_df
             self._df = normalized_df
             self._current_month = current_month
-            self._current_label = f"2026년 {current_month}월"
+            self._current_label = f"{self.year}년 {current_month}월"
             self._custom_column_types = custom_types
             self._ready = True
         except Exception:
@@ -209,16 +219,16 @@ class DataStore:
         직전 상태로 덮어써서, 항상 "바로 이전 상태" 1개만 유지한다. 데이터와
         커스텀 컬럼 타입을 하나의 JSON 스냅샷으로 묶어 함께 백업한다.
         """
-        raw_df, custom_types = fetch_raw_dataframe()
+        raw_df, custom_types = fetch_raw_dataframe(self.year)
         data_json = raw_df.to_json(orient="records", force_ascii=False)
         types_json = json.dumps(custom_types, ensure_ascii=False)
 
         with engine.begin() as conn:
-            conn.execute(delete(backup_snapshot))
+            conn.execute(delete(backup_snapshot).where(backup_snapshot.c.연도 == self.year))
             conn.execute(
                 insert(backup_snapshot),
                 {
-                    "id": 1,
+                    "연도": self.year,
                     "data_json": data_json,
                     "custom_types_json": types_json,
                     "created_at": datetime.now(timezone.utc).isoformat(),
@@ -227,13 +237,15 @@ class DataStore:
 
     def has_backup(self) -> bool:
         with engine.connect() as conn:
-            row = conn.execute(select(backup_snapshot.c.id)).first()
+            row = conn.execute(select(backup_snapshot.c.연도).where(backup_snapshot.c.연도 == self.year)).first()
         return row is not None
 
     def restore_backup(self) -> None:
         with self._lock:
             with engine.connect() as conn:
-                row = conn.execute(select(backup_snapshot)).mappings().first()
+                row = conn.execute(
+                    select(backup_snapshot).where(backup_snapshot.c.연도 == self.year)
+                ).mappings().first()
 
             if row is None:
                 raise RowNotFoundError("되돌릴 이전 상태가 없습니다.")
@@ -241,10 +253,10 @@ class DataStore:
             backup_df = pd.DataFrame(json.loads(row["data_json"]))
             custom_types = json.loads(row["custom_types_json"])
 
-            replace_all_from_dataframe(backup_df, custom_types)
+            replace_all_from_dataframe(backup_df, custom_types, self.year)
 
             with engine.begin() as conn:
-                conn.execute(delete(backup_snapshot))
+                conn.execute(delete(backup_snapshot).where(backup_snapshot.c.연도 == self.year))
 
             self._load_locked()
 
@@ -281,12 +293,15 @@ class DataStore:
             with engine.begin() as conn:
                 if core_updates:
                     conn.execute(
-                        update(investment_rows).where(investment_rows.c.no == no).values(**core_updates)
+                        update(investment_rows)
+                        .where(investment_rows.c.연도 == self.year, investment_rows.c.no == no)
+                        .values(**core_updates)
                     )
                 for header, value in custom_updates.items():
                     conn.execute(
                         update(custom_column_values)
                         .where(
+                            custom_column_values.c.연도 == self.year,
                             custom_column_values.c.row_no == no,
                             custom_column_values.c.column_key == header,
                         )
@@ -328,11 +343,14 @@ class DataStore:
             custom_values = {h: v for h, v in new_row.items() if h not in HEADER_TO_KEY}
 
             with engine.begin() as conn:
-                conn.execute(insert(investment_rows), {"no": next_no, **core_values})
+                conn.execute(insert(investment_rows), {"연도": self.year, "no": next_no, **core_values})
                 if custom_values:
                     conn.execute(
                         insert(custom_column_values),
-                        [{"row_no": next_no, "column_key": k, "value": v} for k, v in custom_values.items()],
+                        [
+                            {"연도": self.year, "row_no": next_no, "column_key": k, "value": v}
+                            for k, v in custom_values.items()
+                        ],
                     )
 
             self._load_locked()
@@ -357,8 +375,14 @@ class DataStore:
             self._backup_before_write()
 
             with engine.begin() as conn:
-                conn.execute(delete(custom_column_values).where(custom_column_values.c.row_no == no))
-                conn.execute(delete(investment_rows).where(investment_rows.c.no == no))
+                conn.execute(
+                    delete(custom_column_values).where(
+                        custom_column_values.c.연도 == self.year, custom_column_values.c.row_no == no
+                    )
+                )
+                conn.execute(
+                    delete(investment_rows).where(investment_rows.c.연도 == self.year, investment_rows.c.no == no)
+                )
 
             self._load_locked()
 
@@ -380,13 +404,13 @@ class DataStore:
             self._backup_before_write()
 
             with engine.begin() as conn:
-                conn.execute(insert(custom_column_defs), {"key": name, "col_type": col_type})
+                conn.execute(insert(custom_column_defs), {"연도": self.year, "key": name, "col_type": col_type})
 
                 nos = [int(n) for n in pd.to_numeric(raw_df[COL["no"]], errors="coerce").dropna().tolist()]
                 if nos:
                     conn.execute(
                         insert(custom_column_values),
-                        [{"row_no": no, "column_key": name, "value": ""} for no in nos],
+                        [{"연도": self.year, "row_no": no, "column_key": name, "value": ""} for no in nos],
                     )
 
             self._load_locked()
@@ -421,11 +445,14 @@ class DataStore:
 
             with engine.begin() as conn:
                 for col in new_columns:
-                    conn.execute(insert(custom_column_defs), {"key": col, "col_type": "text"})
+                    conn.execute(insert(custom_column_defs), {"연도": self.year, "key": col, "col_type": "text"})
                     if existing_nos:
                         conn.execute(
                             insert(custom_column_values),
-                            [{"row_no": no, "column_key": col, "value": ""} for no in existing_nos],
+                            [
+                                {"연도": self.year, "row_no": no, "column_key": col, "value": ""}
+                                for no in existing_nos
+                            ],
                         )
 
                 for _, row in df.iterrows():
@@ -445,12 +472,15 @@ class DataStore:
 
                     if no_num is not None and no_num in existing_nos:
                         conn.execute(
-                            update(investment_rows).where(investment_rows.c.no == no_num).values(**core_values)
+                            update(investment_rows)
+                            .where(investment_rows.c.연도 == self.year, investment_rows.c.no == no_num)
+                            .values(**core_values)
                         )
                         for key, value in custom_values.items():
                             conn.execute(
                                 update(custom_column_values)
                                 .where(
+                                    custom_column_values.c.연도 == self.year,
                                     custom_column_values.c.row_no == no_num,
                                     custom_column_values.c.column_key == key,
                                 )
@@ -460,12 +490,12 @@ class DataStore:
                     else:
                         if no_num is None:
                             no_num = (max(existing_nos) + 1) if existing_nos else 1
-                        conn.execute(insert(investment_rows), {"no": no_num, **core_values})
+                        conn.execute(insert(investment_rows), {"연도": self.year, "no": no_num, **core_values})
                         if custom_values:
                             conn.execute(
                                 insert(custom_column_values),
                                 [
-                                    {"row_no": no_num, "column_key": k, "value": v}
+                                    {"연도": self.year, "row_no": no_num, "column_key": k, "value": v}
                                     for k, v in custom_values.items()
                                 ],
                             )
@@ -492,14 +522,38 @@ class DataStore:
             self._backup_before_write()
 
             with engine.begin() as conn:
-                conn.execute(delete(custom_column_values).where(custom_column_values.c.column_key == key))
-                conn.execute(delete(custom_column_defs).where(custom_column_defs.c.key == key))
+                conn.execute(
+                    delete(custom_column_values).where(
+                        custom_column_values.c.연도 == self.year, custom_column_values.c.column_key == key
+                    )
+                )
+                conn.execute(
+                    delete(custom_column_defs).where(
+                        custom_column_defs.c.연도 == self.year, custom_column_defs.c.key == key
+                    )
+                )
 
             self._load_locked()
 
 
-data_store = DataStore()
+# 연도별 DataStore 레지스트리 — 26년을 아무리 바꿔도 27년 인스턴스는 전혀 영향받지
+# 않는다(그 반대도 마찬가지). `get_store`는 FastAPI 의존성으로 쓰이므로 `year`
+# 파라미터가 `Depends(get_store)`를 쓰는 모든 라우트에 쿼리 파라미터로 자동
+# 노출된다(라우트마다 따로 `year: int = Query(...)`를 선언할 필요가 없다).
+_stores: dict[int, DataStore] = {}
+_stores_lock = threading.Lock()
 
 
-def get_store() -> DataStore:
-    return data_store
+def get_store(year: int = Query(default=CURRENT_YEAR)) -> DataStore:
+    with _stores_lock:
+        store = _stores.get(year)
+        if store is None:
+            store = DataStore(year)
+            _stores[year] = store
+        return store
+
+
+def reset_all_stores_for_tests() -> None:
+    """테스트 간 상태 격리용 — 모든 연도의 캐시된 인스턴스를 비운다(backend/tests/conftest.py)."""
+    with _stores_lock:
+        _stores.clear()

@@ -30,7 +30,7 @@ def test_edit_row_success_and_persisted_to_db():
 
     with engine.connect() as conn:
         stored = conn.execute(
-            select(investment_rows.c.org).where(investment_rows.c.no == 1)
+            select(investment_rows.c.org).where(investment_rows.c.연도 == 2026, investment_rows.c.no == 1)
         ).scalar_one()
     assert stored == "테스트조직"
 

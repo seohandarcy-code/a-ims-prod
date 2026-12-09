@@ -44,7 +44,14 @@ def clean_money_series(series: pd.Series) -> pd.Series:
     return pd.to_numeric(cleaned, errors="coerce").fillna(0)
 
 
-def extract_month(value) -> int | None:
+def extract_month(value, year: int = CURRENT_YEAR) -> int | None:
+    """날짜/월 표기 텍스트에서 월을 추출한다.
+
+    `year`는 "YYYY-MM" 형식 엄격 매칭에만 쓰인다(기본값은 전역 CURRENT_YEAR=2026) —
+    다년도 데이터(2027년 등)를 다루는 호출부는 그 연도를 넘겨야 "2027-03" 같은
+    표기가 정확히 매칭된다. 안 넘겨도 그다음 느슨한 fallback 정규식이 대부분의
+    "YYYY-MM" 표기에서 월을 그대로 뽑아내므로 기존 호출부는 고칠 필요 없다.
+    """
     if value is None or (isinstance(value, float) and pd.isna(value)):
         return None
 
@@ -61,7 +68,7 @@ def extract_month(value) -> int | None:
     if match:
         return int(match.group(1))
 
-    match = re.search(rf"{CURRENT_YEAR}[-./](1[0-2]|0?[1-9])", text)
+    match = re.search(rf"{year}[-./](1[0-2]|0?[1-9])", text)
     if match:
         return int(match.group(1))
 

@@ -22,6 +22,7 @@ import type {
   StatusResponse,
   TableListResponse,
   TablePageResponse,
+  WbsSummaryResponse,
 } from '../types/api'
 
 const API_BASE = `${import.meta.env.VITE_API_BASE_URL ?? ''}/api/v1`
@@ -42,6 +43,8 @@ function buildQuery(params: CommonFilterParams): string {
     if (values === undefined) return
     for (const v of values) search.append(key, v)
   }
+
+  if (params.year !== undefined) search.set('year', String(params.year))
 
   appendAll('org', params.org)
   appendAll('leader_opinion', params.leader_opinion)
@@ -109,10 +112,16 @@ function deleteJson<T>(url: string, token: string): Promise<T> {
   return getJson<T>(url, { method: 'DELETE', headers: authHeaders(token) })
 }
 
+// "DB 관리" 탭의 연도 선택(26년/27년) — 생략하면 백엔드 기본값(올해).
+function yearQuery(year?: number): string {
+  return year !== undefined ? `?year=${year}` : ''
+}
+
 // AUTH_MODE=sso일 때 /meta·/dashboard·/status-detail은 require_viewer로 게이트돼
 // 있어 토큰 없이는 401이 난다(local 모드는 서버가 no-op이라 토큰 없이 넘겨도 안전).
-export function fetchMeta(token?: string): Promise<MetaResponse> {
-  return getJson<MetaResponse>(`${API_BASE}/meta`, token ? { headers: authHeaders(token) } : undefined)
+export function fetchMeta(token?: string, year?: number): Promise<MetaResponse> {
+  const qs = year !== undefined ? `?year=${year}` : ''
+  return getJson<MetaResponse>(`${API_BASE}/meta${qs}`, token ? { headers: authHeaders(token) } : undefined)
 }
 
 export function fetchDashboard(params: CommonFilterParams, token?: string): Promise<DashboardResponse> {
@@ -165,36 +174,41 @@ export function changePassword(payload: ChangePasswordRequest, token: string): P
   return postJson<StatusResponse>(`${API_BASE}/auth/change-password`, payload, token)
 }
 
-export function fetchAdminRawData(token: string): Promise<RawDataResponse> {
-  return authedJson<RawDataResponse>(`${API_BASE}/admin/raw-data`, token)
+export function fetchAdminRawData(token: string, year?: number): Promise<RawDataResponse> {
+  return authedJson<RawDataResponse>(`${API_BASE}/admin/raw-data${yearQuery(year)}`, token)
 }
 
-export function editAdminRow(no: number | string, payload: RowEditRequest, token: string): Promise<RowResponse> {
-  return patchJson<RowResponse>(`${API_BASE}/admin/rows/${no}`, payload, token)
+export function editAdminRow(
+  no: number | string,
+  payload: RowEditRequest,
+  token: string,
+  year?: number,
+): Promise<RowResponse> {
+  return patchJson<RowResponse>(`${API_BASE}/admin/rows/${no}${yearQuery(year)}`, payload, token)
 }
 
-export function addAdminRow(payload: RowEditRequest, token: string): Promise<RowResponse> {
-  return postJson<RowResponse>(`${API_BASE}/admin/rows`, payload, token)
+export function addAdminRow(payload: RowEditRequest, token: string, year?: number): Promise<RowResponse> {
+  return postJson<RowResponse>(`${API_BASE}/admin/rows${yearQuery(year)}`, payload, token)
 }
 
-export function deleteAdminRow(no: number | string, token: string): Promise<StatusResponse> {
-  return deleteJson<StatusResponse>(`${API_BASE}/admin/rows/${no}`, token)
+export function deleteAdminRow(no: number | string, token: string, year?: number): Promise<StatusResponse> {
+  return deleteJson<StatusResponse>(`${API_BASE}/admin/rows/${no}${yearQuery(year)}`, token)
 }
 
-export function restoreAdminBackup(token: string): Promise<StatusResponse> {
-  return postJson<StatusResponse>(`${API_BASE}/admin/rows/restore`, {}, token)
+export function restoreAdminBackup(token: string, year?: number): Promise<StatusResponse> {
+  return postJson<StatusResponse>(`${API_BASE}/admin/rows/restore${yearQuery(year)}`, {}, token)
 }
 
-export function addAdminColumn(payload: AddColumnRequest, token: string): Promise<StatusResponse> {
-  return postJson<StatusResponse>(`${API_BASE}/admin/columns`, payload, token)
+export function addAdminColumn(payload: AddColumnRequest, token: string, year?: number): Promise<StatusResponse> {
+  return postJson<StatusResponse>(`${API_BASE}/admin/columns${yearQuery(year)}`, payload, token)
 }
 
-export function deleteAdminColumn(key: string, token: string): Promise<StatusResponse> {
-  return deleteJson<StatusResponse>(`${API_BASE}/admin/columns/${encodeURIComponent(key)}`, token)
+export function deleteAdminColumn(key: string, token: string, year?: number): Promise<StatusResponse> {
+  return deleteJson<StatusResponse>(`${API_BASE}/admin/columns/${encodeURIComponent(key)}${yearQuery(year)}`, token)
 }
 
-export async function fetchAdminCsvBlob(token: string): Promise<Blob> {
-  const res = await fetch(`${API_BASE}/admin/export/csv`, { headers: authHeaders(token) })
+export async function fetchAdminCsvBlob(token: string, year?: number): Promise<Blob> {
+  const res = await fetch(`${API_BASE}/admin/export/csv${yearQuery(year)}`, { headers: authHeaders(token) })
   if (!res.ok) {
     throw new ApiError(res.status, `CSV 다운로드 실패 (${res.status})`)
   }
@@ -203,8 +217,8 @@ export async function fetchAdminCsvBlob(token: string): Promise<Blob> {
 
 // 운영 DB 백업 스냅샷(.dat) 다운로드 — 로컬 개발 환경을 이 파일로 재시딩할 때 쓴다
 // (backend/scripts/reseed_from_dat.py --file <다운로드파일> --reset).
-export async function fetchAdminDatBlob(token: string): Promise<Blob> {
-  const res = await fetch(`${API_BASE}/admin/export/dat`, { headers: authHeaders(token) })
+export async function fetchAdminDatBlob(token: string, year?: number): Promise<Blob> {
+  const res = await fetch(`${API_BASE}/admin/export/dat${yearQuery(year)}`, { headers: authHeaders(token) })
   if (!res.ok) {
     throw new ApiError(res.status, `dat 다운로드 실패 (${res.status})`)
   }
@@ -235,12 +249,12 @@ export function deleteAccessUser(ssoId: string, token: string): Promise<StatusRe
 
 // 붙여넣기 기반 DB 전체 재시딩("DB 관리" 탭) — 목업→실데이터 교체, 운영 중 데이터
 // 복원 둘 다 같은 기능으로 해결한다(검증된 전체 데이터셋으로 DB를 통째로 교체).
-export function validateAdminImport(text: string, token: string): Promise<ImportCheckResponse> {
-  return postJson<ImportCheckResponse>(`${API_BASE}/admin/import/validate`, { text }, token)
+export function validateAdminImport(text: string, token: string, year?: number): Promise<ImportCheckResponse> {
+  return postJson<ImportCheckResponse>(`${API_BASE}/admin/import/validate${yearQuery(year)}`, { text }, token)
 }
 
-export function commitAdminImport(text: string, token: string): Promise<ImportCommitResponse> {
-  return postJson<ImportCommitResponse>(`${API_BASE}/admin/import/commit`, { text }, token)
+export function commitAdminImport(text: string, token: string, year?: number): Promise<ImportCommitResponse> {
+  return postJson<ImportCommitResponse>(`${API_BASE}/admin/import/commit${yearQuery(year)}`, { text }, token)
 }
 
 // 읽기 전용 SQL 조회("DB 관리" 탭) — SELECT/WITH 단일 문장만 허용된다(서버에서도 재검증).
@@ -289,10 +303,28 @@ export function fetchAdminTablePage(
 
 // 증분 병합(upsert) 가져오기("DB 관리" 탭) — 전체교체(/import/validate·commit)와 공존하는
 // 선택적 모드. NO가 있으면 갱신, 없으면 추가하고, 붙여넣지 않은 기존 행은 지우지 않는다.
-export function validateAdminMergeImport(text: string, token: string): Promise<MergeCheckResponse> {
-  return postJson<MergeCheckResponse>(`${API_BASE}/admin/import/merge/validate`, { text }, token)
+export function validateAdminMergeImport(text: string, token: string, year?: number): Promise<MergeCheckResponse> {
+  return postJson<MergeCheckResponse>(`${API_BASE}/admin/import/merge/validate${yearQuery(year)}`, { text }, token)
 }
 
-export function commitAdminMergeImport(text: string, token: string): Promise<MergeCommitResponse> {
-  return postJson<MergeCommitResponse>(`${API_BASE}/admin/import/merge/commit`, { text }, token)
+export function commitAdminMergeImport(text: string, token: string, year?: number): Promise<MergeCommitResponse> {
+  return postJson<MergeCommitResponse>(`${API_BASE}/admin/import/merge/commit${yearQuery(year)}`, { text }, token)
+}
+
+// WBS 집행 현황 붙여넣기 -> Step별 집계표("DB 관리" 탭) — investment_rows/연도와 무관한
+// 독립 도구라 year를 받지 않는다.
+export function previewWbsSummary(text: string, token: string): Promise<WbsSummaryResponse> {
+  return postJson<WbsSummaryResponse>(`${API_BASE}/admin/wbs-summary`, { text }, token)
+}
+
+export async function fetchWbsSummaryCsvBlob(text: string, token: string): Promise<Blob> {
+  const res = await fetch(`${API_BASE}/admin/wbs-summary/csv`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+    body: JSON.stringify({ text }),
+  })
+  if (!res.ok) {
+    throw new ApiError(res.status, `WBS 집계표 CSV 다운로드 실패 (${res.status})`)
+  }
+  return res.blob()
 }

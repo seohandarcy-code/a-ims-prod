@@ -14,10 +14,11 @@ from sqlalchemy import func, select
 from app.api.deps import require_admin
 from app.config import DATA_DIR
 from app.data.columns import COL, FIELD_PLACEHOLDERS, FIELD_TYPES
+from app.calc.wbs_summary import WbsSummaryError, build_wbs_summary
 from app.data.loader import parse_dat_text
 from app.data.store import DataStore, InvalidFieldError, RowNotFoundError, get_store
 from app.db.engine import engine
-from app.db.export import export_to_dat, fetch_raw_dataframe
+from app.db.export import export_to_dat
 from app.db.import_check import check_import_dataframe
 from app.db.import_merge import check_import_merge
 from app.db.models import metadata
@@ -40,6 +41,8 @@ from app.schemas.admin import (
     SqlQueryResponse,
     TableListResponse,
     TablePageResponse,
+    WbsSummaryRequest,
+    WbsSummaryResponse,
 )
 from app.schemas.auth import StatusResponse
 
@@ -167,13 +170,13 @@ def export_csv(store: DataStore = Depends(get_store)) -> Response:
 
 
 @router.get("/export/dat")
-def export_dat() -> Response:
-    """운영 DB 상태를 .dat 백업 스냅샷으로 내려받는다.
+def export_dat(store: DataStore = Depends(get_store)) -> Response:
+    """운영 DB 상태(선택된 연도)를 .dat 백업 스냅샷으로 내려받는다.
 
     로컬 개발 환경에서는 이 파일을 backend/scripts/reseed_from_dat.py로 재시딩해
     운영 DB의 최신 데이터를 그대로 이어받아 개발할 수 있다.
     """
-    raw_df, _custom_types = fetch_raw_dataframe()
+    raw_df = store.get_raw_df()
     dat_bytes = raw_df.to_csv(sep="\t", index=False).encode("utf-8-sig")
 
     return Response(
@@ -184,10 +187,9 @@ def export_dat() -> Response:
 
 
 @router.get("/export/column-types")
-def export_column_types() -> dict[str, str]:
+def export_column_types(store: DataStore = Depends(get_store)) -> dict[str, str]:
     """export/dat과 함께 내려받아 재시딩 시 커스텀 컬럼 타입(text/money/date)을 복원한다."""
-    _raw_df, custom_types = fetch_raw_dataframe()
-    return custom_types
+    return store.get_column_types()
 
 
 @router.get("/export/sql")
@@ -233,9 +235,9 @@ def commit_import(payload: ImportTextRequest, store: DataStore = Depends(get_sto
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     backup_path = backups_dir / f"{timestamp}.dat"
     types_path = backups_dir / f"{timestamp}.types.json"
-    export_to_dat(backup_path, types_path)
+    export_to_dat(backup_path, types_path, year=store.year)
 
-    replace_all_from_dataframe(df, {})
+    replace_all_from_dataframe(df, {}, year=store.year)
     store.refresh()
 
     logger.info(
@@ -280,7 +282,7 @@ def commit_merge_import(payload: ImportTextRequest, store: DataStore = Depends(g
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     backup_path = backups_dir / f"{timestamp}.dat"
     types_path = backups_dir / f"{timestamp}.types.json"
-    export_to_dat(backup_path, types_path)
+    export_to_dat(backup_path, types_path, year=store.year)
 
     merge_result = store.merge_from_dataframe(df)
 
@@ -336,6 +338,46 @@ def run_sql_query_csv(payload: SqlQueryRequest) -> Response:
         content=buffer.getvalue().encode("utf-8-sig"),
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="sql_query_result.csv"'},
+    )
+
+
+@router.post("/wbs-summary", response_model=WbsSummaryResponse)
+def preview_wbs_summary(payload: WbsSummaryRequest) -> WbsSummaryResponse:
+    """WBS 집행 현황 붙여넣기를 Step(10/20/30/40/50/80)별 집계표로 미리보기한다.
+
+    기존 데이터 테이블(investment_rows)과 전혀 무관한 독립 도구 — DB를
+    건드리지 않는다.
+    """
+    df = _parse_import_text(payload.text)
+    try:
+        result = build_wbs_summary(df)
+    except WbsSummaryError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    return WbsSummaryResponse(
+        columns=result.columns, rows=result.rows, row_count=result.row_count, ignored_row_count=result.ignored_row_count
+    )
+
+
+@router.post("/wbs-summary/csv")
+def download_wbs_summary_csv(payload: WbsSummaryRequest) -> Response:
+    """같은 붙여넣기 텍스트를 다시 집계해 CSV로 내려준다."""
+    df = _parse_import_text(payload.text)
+    try:
+        result = build_wbs_summary(df)
+    except WbsSummaryError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(result.columns)
+    for row in result.rows:
+        writer.writerow([row.get(col, "") for col in result.columns])
+
+    return Response(
+        content=buffer.getvalue().encode("utf-8-sig"),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="wbs_summary.csv"'},
     )
 
 

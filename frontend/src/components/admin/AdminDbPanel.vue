@@ -2,7 +2,30 @@
   <div class="db-panel">
     <section class="db-section">
       <h4 class="db-section-title">
-        데이터 가져오기 (붙여넣기)
+        연도 선택
+      </h4>
+      <p class="db-section-desc">
+        아래 "데이터 가져오기"가 어느 연도 데이터를 대상으로 할지 고릅니다(테이블
+        둘러보기·SQL 조회·전체 DB 백업은 연도 컬럼이 포함된 전체를 그대로 봅니다 —
+        필요하면 SQL 콘솔에서 `WHERE 연도=...`로 직접 좁히면 됩니다).
+      </p>
+      <div class="mode-toggle">
+        <button
+          v-for="y in availableYears"
+          :key="y"
+          type="button"
+          class="toolbar-btn"
+          :class="{ active: selectedYear === y }"
+          @click="switchAdminYear(y)"
+        >
+          {{ y }}년
+        </button>
+      </div>
+    </section>
+
+    <section class="db-section">
+      <h4 class="db-section-title">
+        데이터 가져오기 (붙여넣기) — {{ selectedYear }}년
       </h4>
       <p class="db-section-desc">
         "전체 데이터" 탭의 "dat 백업 다운로드"로 받은 내용과 같은 형식의 텍스트를 그대로
@@ -437,6 +460,88 @@
         </button>
       </div>
     </section>
+
+    <section class="db-section">
+      <h4 class="db-section-title">
+        WBS 집행 집계표
+      </h4>
+      <p class="db-section-desc">
+        엑셀에서 복사한 'WBS Element, WBS Desc., Step, Block Type, Setted Block,
+        Fiscal Year, Month, Balance E.Curr, 대표투자명, 센터, 팀, 담당자' 형식 텍스트를
+        붙여넣으면, WBS별로 Step(10/20/30/40/50/80) 금액 합계표를 만들어 보여줍니다
+        (기존 데이터와 무관한 독립 도구 — DB에 저장되지 않습니다).
+      </p>
+      <textarea
+        v-model="wbsText"
+        class="paste-area"
+        rows="6"
+        placeholder="여기에 WBS 집행 현황 텍스트를 붙여넣으세요"
+      />
+      <div class="db-actions">
+        <button
+          type="button"
+          class="toolbar-btn"
+          :disabled="!wbsText.trim() || wbsSummaryChecking"
+          @click="handlePreviewWbs"
+        >
+          {{ wbsSummaryChecking ? '집계 중...' : '미리보기' }}
+        </button>
+        <button
+          type="button"
+          class="toolbar-btn"
+          :disabled="!wbsText.trim()"
+          @click="handleDownloadWbsCsv"
+        >
+          CSV 다운로드
+        </button>
+      </div>
+
+      <p
+        v-if="wbsSummaryError"
+        class="admin-error"
+      >
+        {{ wbsSummaryError }}
+      </p>
+
+      <div
+        v-if="wbsSummaryResult"
+        class="query-result"
+      >
+        <p class="query-meta">
+          {{ wbsSummaryResult.row_count }}개 WBS
+          <span v-if="wbsSummaryResult.ignored_row_count">
+            · Step이 10/20/30/40/50/80이 아닌 {{ wbsSummaryResult.ignored_row_count }}행은 집계에서 제외됨
+          </span>
+        </p>
+        <div class="table-scroll">
+          <table class="preview-table">
+            <thead>
+              <tr>
+                <th
+                  v-for="col in wbsSummaryResult.columns"
+                  :key="col"
+                >
+                  {{ col }}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="(row, idx) in wbsSummaryResult.rows"
+                :key="idx"
+              >
+                <td
+                  v-for="col in wbsSummaryResult.columns"
+                  :key="col"
+                >
+                  {{ typeof row[col] === 'number' ? Number(row[col]).toLocaleString() : row[col] }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -472,13 +577,32 @@ const {
   mergeCommitSuccessMessage,
   validateMerge,
   commitMerge,
+  wbsSummaryResult,
+  wbsSummaryChecking,
+  wbsSummaryError,
+  previewWbs,
+  downloadWbsSummaryCsv,
 } = useAdminImport()
+
+// "데이터 가져오기"가 대상으로 할 연도(26년/27년) — 테이블 둘러보기/SQL 콘솔/전체
+// DB 백업은 연도와 무관하게 그대로 둔다(app/db/sql_query.py의 허용 목록 참고).
+const availableYears = [2026, 2027]
+const selectedYear = ref(2026)
 
 const importText = ref('')
 const confirmingCommit = ref(false)
 const confirmingMergeCommit = ref(false)
 const importMode = ref<'replace' | 'merge'>('replace')
 const sqlText = ref('')
+const wbsText = ref('')
+
+function switchAdminYear(year: number): void {
+  selectedYear.value = year
+  checkResult.value = null
+  mergeCheckResult.value = null
+  confirmingCommit.value = false
+  confirmingMergeCommit.value = false
+}
 
 const previewColumns = computed(() =>
   checkResult.value?.preview_rows[0] ? Object.keys(checkResult.value.preview_rows[0]) : [],
@@ -492,24 +616,32 @@ function switchImportMode(mode: 'replace' | 'merge'): void {
 
 async function handleValidate(): Promise<void> {
   confirmingCommit.value = false
-  await validate(importText.value)
+  await validate(importText.value, selectedYear.value)
 }
 
 async function handleCommit(): Promise<void> {
-  const ok = await commit(importText.value)
+  const ok = await commit(importText.value, selectedYear.value)
   confirmingCommit.value = false
   if (ok) importText.value = ''
 }
 
 async function handleValidateMerge(): Promise<void> {
   confirmingMergeCommit.value = false
-  await validateMerge(importText.value)
+  await validateMerge(importText.value, selectedYear.value)
 }
 
 async function handleCommitMerge(): Promise<void> {
-  const ok = await commitMerge(importText.value)
+  const ok = await commitMerge(importText.value, selectedYear.value)
   confirmingMergeCommit.value = false
   if (ok) importText.value = ''
+}
+
+async function handlePreviewWbs(): Promise<void> {
+  await previewWbs(wbsText.value)
+}
+
+async function handleDownloadWbsCsv(): Promise<void> {
+  await downloadWbsSummaryCsv(wbsText.value)
 }
 
 async function handleRunQuery(): Promise<void> {

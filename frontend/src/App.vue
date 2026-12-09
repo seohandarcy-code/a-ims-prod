@@ -55,13 +55,13 @@
             type="button"
             class="tab-btn"
             :class="{ active: activeTab === tab.key }"
-            @click="activeTab = tab.key"
+            @click="selectTab(tab)"
           >
             {{ tab.label }}
           </button>
         </nav>
 
-        <DashboardView v-if="activeTab === 'dashboard'" />
+        <DashboardView v-if="activeTab === 'dashboard-2026' || activeTab === 'dashboard-2027'" />
         <StatusDetailView v-else />
       </main>
     </div>
@@ -171,7 +171,7 @@ import SidebarFilters from './components/layout/SidebarFilters.vue'
 import DashboardView from './views/DashboardView.vue'
 import StatusDetailView from './views/StatusDetailView.vue'
 
-const { meta, loadMeta } = useFilters()
+const { meta, loadMeta, switchYear } = useFilters()
 const {
   token,
   isAuthed,
@@ -192,17 +192,30 @@ const {
 
 // 투자 진행 상세현황 탭은 2026-08-11 오너 요청으로 숨김 처리한다 — 코드/라우팅(?tab=status-detail)은
 // 그대로 두고 탭 바에서만 감춘다(추후 재노출 시 hidden만 제거하면 됨).
+// 2026-12-09: 26년/27년 다년도 운영 착수 — 기존 "투자 종합현황" 단일 탭을 연도별 탭 2개로
+// 분리한다. 둘 다 같은 DashboardView 컴포넌트를 재사용하고(year는 useFilters의
+// selectedYear로 넘어간다), year가 없는 status-detail만 별도 분기로 남는다.
 const tabs = [
-  { key: 'dashboard', label: '투자 종합현황', hidden: false },
-  { key: 'status-detail', label: '투자 진행 상세현황', hidden: true },
+  { key: 'dashboard-2026', label: '26년 투자 종합현황', year: 2026, hidden: false },
+  { key: 'dashboard-2027', label: '27년 투자 종합현황', year: 2027, hidden: false },
+  { key: 'status-detail', label: '투자 진행 상세현황', year: undefined, hidden: true },
 ] as const
+
+type Tab = (typeof tabs)[number]
 
 const visibleTabs = computed(() => tabs.filter((t) => !t.hidden))
 
 const initialTab = new URLSearchParams(window.location.search).get('tab')
-const activeTab = ref<(typeof tabs)[number]['key']>(
-  tabs.some((t) => t.key === initialTab) ? (initialTab as (typeof tabs)[number]['key']) : 'dashboard',
+const activeTab = ref<Tab['key']>(
+  tabs.some((t) => t.key === initialTab) ? (initialTab as Tab['key']) : 'dashboard-2026',
 )
+
+async function selectTab(tab: Tab): Promise<void> {
+  activeTab.value = tab.key
+  if (tab.year !== undefined) {
+    await switchYear(tab.year, token.value ?? undefined)
+  }
+}
 
 const sidebarOpen = ref(false)
 
@@ -281,13 +294,16 @@ onMounted(async () => {
   ssoSilentLoginEnabled.value = modeRes.sso_silent_login_enabled
   adminContactEmail.value = modeRes.admin_contact_email
 
+  // 딥링크(?tab=dashboard-2027)로 바로 들어왔으면 그 연도로 최초 meta를 불러온다.
+  const initialYear = tabs.find((t) => t.key === activeTab.value)?.year
+
   if (authMode.value !== 'sso') {
-    await loadMeta()
+    await loadMeta(undefined, initialYear)
     return
   }
 
   if (token.value) {
-    await loadMeta(token.value)
+    await loadMeta(token.value, initialYear)
     return
   }
 

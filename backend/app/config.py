@@ -64,6 +64,16 @@ DATA_REV_DIR = DATA_DIR / "data_rev"
 BASE_FILE = BASE_DIR / "raw_dt_new3.dat"
 REV_FILE = DATA_REV_DIR / f"{BASE_FILE.stem}_rev.dat"
 
+# 2026-12-09: 다년도 운영 착수(26년/27년 탭 분리) — 27년은 아직 실제 데이터가 없어
+# 목업 시딩 소스를 둔다(app/db/seed.py.SEED_SOURCES). 관리자가 붙여넣기로 실제
+# 27년 데이터를 올리면 이 파일은 더 이상 읽히지 않는다(26년이 .dat를 최초 1회만
+# 쓰는 것과 동일한 원칙).
+BASE_FILE_2027 = BASE_DIR / "raw_2027_mock.dat"
+
+# 지금 화면에 탭으로 보여줄 연도 목록 — 새 연도가 생기면 이 목록 + seed.py의
+# SEED_SOURCES만 늘리면 된다(스키마/DataStore/API는 전부 연도에 무관하게 동작).
+AVAILABLE_YEARS: list[int] = [2026, 2027]
+
 # 커스텀 컬럼(관리자가 추가한 컬럼)의 타입을 기억하는 sidecar 메타 파일 — DB 전환 이전
 # 클론에서 최초 시딩할 때만 참고한다(app/db/seed.py.seed_if_empty). 시딩 이후로는
 # custom_column_defs 테이블이 이 정보를 대신한다.

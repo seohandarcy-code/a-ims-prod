@@ -373,3 +373,73 @@ def test_generate_full_sql_dump_round_trips_into_fresh_sqlite_db():
 
     raw_df, _ = fetch_raw_dataframe()
     assert row_count == len(raw_df)
+
+
+def test_import_commit_with_year_param_only_affects_that_year():
+    """`?year=2027`로 전체교체를 반영해도 2026년 데이터는 전혀 영향받지 않는다."""
+    seed_if_empty(2026)
+    seed_if_empty(2027)
+
+    base_2026_df = read_dat(BASE_FILE)
+
+    # 2027년 텍스트에서 첫 행의 담당자 값을 바꿔, 반영 여부를 구분 가능하게 한다.
+    lines = _base_dat_text().splitlines()
+    header = lines[0].split("\t")
+    owner_idx = header.index("담당자")
+    row1 = lines[1].split("\t")
+    row1[owner_idx] = "27년전용교체테스트"
+    lines[1] = "\t".join(row1)
+    edited_text_for_2027 = "\n".join(lines)
+
+    with TestClient(app) as client:
+        token = _login(client)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        r = client.post(
+            "/api/v1/admin/import/commit",
+            params={"year": 2027},
+            json={"text": edited_text_for_2027},
+            headers=headers,
+        )
+        assert r.status_code == 200
+        assert r.json()["row_count"] == len(read_dat(BASE_FILE))
+
+        raw_2027 = client.get("/api/v1/admin/raw-data", params={"year": 2027}, headers=headers).json()
+        raw_2026 = client.get("/api/v1/admin/raw-data", params={"year": 2026}, headers=headers).json()
+
+    assert raw_2027["rows"][0]["담당자"] == "27년전용교체테스트"
+    # 2026년은 여전히 원본 그대로 — 행 수와 첫 행 담당자가 bleed 없이 그대로다.
+    assert len(raw_2026["rows"]) == len(base_2026_df)
+    assert raw_2026["rows"][0]["담당자"] != "27년전용교체테스트"
+
+
+def test_merge_commit_with_year_param_does_not_bleed_into_other_year():
+    seed_if_empty(2026)
+    seed_if_empty(2027)
+
+    merge_text = _merge_text_with("27년병합테스트담당자", "9001", "27년신규행담당자")
+
+    with TestClient(app) as client:
+        token = _login(client)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        before_2026 = client.get("/api/v1/admin/raw-data", params={"year": 2026}, headers=headers).json()
+
+        r = client.post(
+            "/api/v1/admin/import/merge/commit",
+            params={"year": 2027},
+            json={"text": merge_text},
+            headers=headers,
+        )
+        assert r.status_code == 200
+        assert r.json()["inserted"] == 1
+        assert r.json()["updated"] == 1
+
+        after_2026 = client.get("/api/v1/admin/raw-data", params={"year": 2026}, headers=headers).json()
+        after_2027 = client.get("/api/v1/admin/raw-data", params={"year": 2027}, headers=headers).json()
+
+    rows_2027_by_no = {row["NO"]: row for row in after_2027["rows"]}
+    assert rows_2027_by_no["9001"]["담당자"] == "27년신규행담당자"
+    # 2026년 쪽은 행 수·내용이 그대로 — 2027년 병합이 전혀 새지 않았다.
+    assert after_2026 == before_2026
+    assert all(row["NO"] != "9001" for row in after_2026["rows"])

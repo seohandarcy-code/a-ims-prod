@@ -24,17 +24,23 @@ const selectedFlowStage = reactive<string[]>([])
 
 const selectedOrg = ref<string>('')
 
-let loaded = false
+// 26년/27년 탭 — 어느 연도를 보고 있는지. 탭을 바꾸면 이 값과 함께 meta를 그 연도로
+// 다시 불러온다(조직 트리/필터 옵션이 연도마다 다른 데이터셋을 반영해야 하므로).
+const selectedYear = ref<number>(2026)
 
-async function loadMeta(token?: string): Promise<void> {
-  if (loaded) return
-  loaded = true
+let loadedForYear: number | null = null
+
+async function loadMeta(token?: string, year?: number): Promise<void> {
+  const targetYear = year ?? selectedYear.value
+  if (loadedForYear === targetYear && meta.value) return
   metaLoading.value = true
   metaError.value = null
 
   try {
-    const data = await fetchMeta(token)
+    const data = await fetchMeta(token, targetYear)
     meta.value = data
+    loadedForYear = targetYear
+    selectedYear.value = data.year
 
     selected.leader_opinion = [...data.filter_options.leader_opinion]
     selected.center_need = [...data.filter_options.center_need]
@@ -45,10 +51,17 @@ async function loadMeta(token?: string): Promise<void> {
     selectedOrg.value = data.org_options[0] ?? ''
   } catch (err) {
     metaError.value = err instanceof Error ? err.message : String(err)
-    loaded = false
+    loadedForYear = null
   } finally {
     metaLoading.value = false
   }
+}
+
+// 탭 클릭 등으로 보고 있는 연도를 바꾼다 — 이미 불러온 연도면 loadMeta가 다시
+// fetch하지 않는다(loadedForYear 비교).
+async function switchYear(year: number, token?: string): Promise<void> {
+  selectedYear.value = year
+  await loadMeta(token, year)
 }
 
 function toggleOption(key: FilterKey, option: string): void {
@@ -139,6 +152,8 @@ export function useFilters() {
     metaLoading,
     metaError,
     loadMeta,
+    selectedYear,
+    switchYear,
     selected,
     selectedOrg,
     orgLeaf,

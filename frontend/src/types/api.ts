@@ -21,6 +21,7 @@ export interface FlowStageOption {
 }
 
 export interface MetaResponse {
+  year: number
   current_month: number
   current_label: string
   team_name: string
@@ -65,6 +66,7 @@ export interface ProgressFunnelItem {
 }
 
 export interface DashboardResponse {
+  year: number
   selected_org: string
   org_options: string[]
   executive_kpi: ExecutiveKpi
@@ -127,6 +129,8 @@ export interface StatusDetailResponse {
 }
 
 export interface CommonFilterParams {
+  /** 26년/27년 탭 — 생략하면 백엔드 기본값(올해). */
+  year?: number
   org?: string[]
   leader_opinion?: string[]
   center_need?: string[]
@@ -279,4 +283,12 @@ export interface MergeCommitResponse {
   updated: number
   new_columns: string[]
   backup_file: string
+}
+
+/** WBS 집행 현황 붙여넣기 -> Step(10/20/30/40/50/80)별 집계표("DB 관리" 탭, investment_rows와 무관한 독립 도구). */
+export interface WbsSummaryResponse {
+  columns: string[]
+  rows: Record<string, string | number>[]
+  row_count: number
+  ignored_row_count: number
 }

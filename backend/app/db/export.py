@@ -15,18 +15,23 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy import select
 
+from app.config import CURRENT_YEAR
 from app.data.columns import COL
 from app.data.writer import atomic_write_dat, atomic_write_json
 from app.db.engine import engine
 from app.db.models import custom_column_defs, custom_column_values, investment_rows
 
 
-def fetch_raw_dataframe() -> tuple[pd.DataFrame, dict[str, str]]:
-    """DB의 investment_rows + custom_column_* 을 raw_df(한글 헤더)와 커스텀 타입 dict로 복원한다."""
+def fetch_raw_dataframe(year: int = CURRENT_YEAR) -> tuple[pd.DataFrame, dict[str, str]]:
+    """DB의 investment_rows + custom_column_* (해당 연도만) 을 raw_df(한글 헤더)와 커스텀 타입 dict로 복원한다."""
     with engine.connect() as conn:
-        core_rows = list(conn.execute(select(investment_rows)).mappings())
-        defs = list(conn.execute(select(custom_column_defs)).mappings())
-        values = list(conn.execute(select(custom_column_values)).mappings())
+        core_rows = list(conn.execute(select(investment_rows).where(investment_rows.c.연도 == year)).mappings())
+        defs = list(
+            conn.execute(select(custom_column_defs).where(custom_column_defs.c.연도 == year)).mappings()
+        )
+        values = list(
+            conn.execute(select(custom_column_values).where(custom_column_values.c.연도 == year)).mappings()
+        )
 
     custom_types = {d["key"]: d["col_type"] for d in defs}
 
@@ -48,9 +53,9 @@ def fetch_raw_dataframe() -> tuple[pd.DataFrame, dict[str, str]]:
     return raw_df, custom_types
 
 
-def export_to_dat(dest_path: str | Path, types_path: str | Path | None = None) -> None:
-    """현재 DB 상태를 .dat(+선택적으로 커스텀 컬럼 타입 sidecar json)로 저장한다."""
-    raw_df, custom_types = fetch_raw_dataframe()
+def export_to_dat(dest_path: str | Path, types_path: str | Path | None = None, year: int = CURRENT_YEAR) -> None:
+    """현재 DB 상태(해당 연도)를 .dat(+선택적으로 커스텀 컬럼 타입 sidecar json)로 저장한다."""
+    raw_df, custom_types = fetch_raw_dataframe(year)
     atomic_write_dat(raw_df, dest_path)
     if types_path is not None:
         atomic_write_json(custom_types, types_path)

@@ -11,6 +11,7 @@ export function useDashboardData(
   selectedFlowStage: string[],
   selectedFunnelKey: Ref<string | null>,
   selectedMonthKey: Ref<number | null>,
+  selectedYear: Ref<number>,
 ) {
   const data = ref<DashboardResponse | null>(null)
   const loading = ref(false)
@@ -23,6 +24,7 @@ export function useDashboardData(
     error.value = null
 
     const params: CommonFilterParams = {
+      year: selectedYear.value,
       // 파트 선택이 PJT를 완전히 함의하므로 org는 중복 전송하지 않는다.
       part: orgLeaf,
       leader_opinion: selected.leader_opinion,
@@ -51,6 +53,7 @@ export function useDashboardData(
       selectedOrg,
       selectedFunnelKey,
       selectedMonthKey,
+      selectedYear,
       dataVersion,
     ],
     load,

@@ -139,6 +139,63 @@
   하드닝은 애플리케이션 레벨 강제이고, DB 계정 자체의 읽기 전용 분리는 별도
   방어선으로 남아있다.
 
+### "연도" 차원 추가 — 26년/27년 다년도 운영 착수 (완료, 2026-12-09)
+
+27년 투자과제 관리를 시작하기로 하면서, 처음부터 "올해(2026년) 한 세트"만
+전제했던 데이터 모델에 연도를 1급 차원으로 추가했다. 화면은 "26년 투자
+종합현황"/"27년 투자 종합현황" 탭 2개로 분리되고, 관리자 붙여넣기 입력(전체
+교체/병합)도 연도를 선택해서 그 연도만 갈아 끼울 수 있다.
+
+- **스키마**(`app/db/models.py`): `investment_rows`/`custom_column_values`/
+  `custom_column_defs`의 PK에 `연도`를 추가한 복합키로 바꾸고(surrogate
+  자동증가 PK는 쓰지 않음 — 전체교체/병합이 항상 "그 연도 범위" 트랜잭션
+  단위라 FK 안정성을 위한 surrogate가 필요 없었다), `backup_snapshot`(단일슬롯
+  되돌리기)의 PK도 `id=1` 고정값에서 `연도`로 바꿔 연도별로 독립 동작하게 했다.
+  마이그레이션(`alembic/versions/0003_add_year.py`)은 SQLite가 복합 PK 변경을
+  직접 ALTER할 수 없어 테이블을 통째로 새 스키마로 만들고 데이터를 복사하는
+  방식을 썼다 — **로컬 PostgreSQL(`ims_dev`)에 실제로 적용해보다가, 자식 테이블
+  (FK로 참조하는 custom_column_values_old)을 지우기 전에 부모 테이블부터
+  DROP하면 `DependentObjectsStillExist`로 실패하는 걸 발견**했다(SQLite는 이
+  순서에 관대해서 로컬 SQLite 테스트만으로는 안 잡혔던 종류의 버그) — 자식부터
+  지우는 순서로 고치고 실제 34행이 전부 `연도=2026`으로 안전하게 보존되는 것까지
+  확인했다.
+- **`DataStore`를 연도별 레지스트리로**(`app/data/store.py`) — 기존 전역
+  싱글턴(`data_store`) 하나를 `get_store(year)`가 연도별로 지연 생성·캐시하는
+  `dict[int, DataStore]`로 교체했다. `get_store`가 FastAPI 의존성이라
+  `year: int = Query(default=2026)`를 그 함수 하나에만 선언해도
+  `Depends(get_store)`를 쓰는 `/meta`·`/dashboard`·`/status-detail`·관리자
+  엔드포인트 전체에 `?year=` 쿼리 파라미터가 자동으로 생긴다(라우트마다 따로
+  선언할 필요 없음). 과정에서 `_current_label`이 `f"2026년 {month}월"`로
+  연도를 하드코딩하고 있던 것도 발견해 고쳤다(안 고쳤으면 27년 탭에도 "2026년"이
+  뜰 뻔했다).
+- **27년 목업 시딩**(`backend/data/base/raw_2027_mock.dat`, 12행) — 26년과
+  동일한 39컬럼 포맷. `app/db/seed.py`의 `SEED_SOURCES: dict[int, Path]`가
+  연도별 시딩 소스를 매핑하고, "그 연도가 비어있을 때만" 시딩하는 원칙은
+  26년과 동일하게 유지된다 — 관리자가 실제 27년 데이터를 붙여넣으면 이후로는
+  목업 파일이 다시 읽히지 않는다.
+- **테이블 브라우저/SQL 콘솔은 의도적으로 연도 스코프를 안 걸었다** —
+  `investment_rows` 하나에 모든 연도가 `연도` 컬럼으로 구분되어 섞여 있고,
+  관리자가 필요하면 SQL 콘솔에서 직접 `WHERE 연도=2027`로 좁히면 된다(허용
+  테이블 목록은 테이블명 기준이라 변경 자체가 불필요).
+- **검증**: pytest 135개 통과(연도 격리 전용 신규 테스트 2개 포함 —
+  `test_admin_db_tools.py`의 `?year=` 파라미터로 전체교체/병합해도 다른 연도가
+  전혀 안 바뀌는지 확인). 로컬 PostgreSQL 대상으로 실제 `alembic upgrade head`
+  실행 + 재기동 후 `/meta`·`/dashboard`를 `?year=2026`/`?year=2027`로 호출해
+  각각 다른 연도 레이블·행 수가 나오는지, 관리자 병합 커밋을 `?year=2027`로
+  보내도 2026년 원본(34행)이 전혀 안 바뀌는지(`raw_data` 응답 전체가 바이트
+  단위로 동일)까지 실제 HTTP로 확인했다.
+
+### WBS 집행 현황 붙여넣기 → Step별 집계표 (완료, 2026-12-09)
+
+위 연도 작업과 무관한 독립 기능 — 엑셀에서 복사한 'WBS Element/WBS Desc./
+Step/Block Type/Setted Block/Fiscal Year/Month/Balance E.Curr/대표투자명/
+센터/팀/담당자' 12컬럼 텍스트를 붙여넣으면, `(WBS Element, WBS Desc.)`별로
+Step(10/20/30/40/50/80) 금액 합계 + 총합계 표를 만들어 미리보기/CSV 다운로드로
+제공한다(`app/calc/wbs_summary.py`, `POST /api/v1/admin/wbs-summary`(+`/csv`)).
+기존 붙여넣기 파서(`app/data/loader.py.parse_dat_text`)를 그대로 재사용했고,
+`investment_rows`/DB를 전혀 건드리지 않는 순수 변환 도구라 연도 개념도 없다.
+Step이 허용된 6개 값 밖이면 집계에서 제외하고 제외 건수를 응답에 같이 보여준다.
+
 ### PDEP 실연동 (예정, 착수 전 확인/검토할 것)
 
 - **접속 정보**: 사내 PDEP이 제공하는 PostgreSQL 인스턴스 주소/자격증명/버전

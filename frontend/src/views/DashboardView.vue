@@ -101,10 +101,18 @@ import MonthlyComboChart, { type ComboLineSeries, type ReferenceLine } from '../
 import DetailTable from '../components/table/DetailTable.vue'
 import { STAGE } from '../theme/stageColors'
 
-const { selected, selectedOrg, meta, orgLeaf, selectedFlowStage } = useFilters()
+const { selected, selectedOrg, meta, orgLeaf, selectedFlowStage, selectedYear } = useFilters()
 const selectedFunnelKey = ref<string | null>(null)
 const selectedMonthKey = ref<number | null>(null)
-const { data, loading, error } = useDashboardData(selected, selectedOrg, orgLeaf, selectedFlowStage, selectedFunnelKey, selectedMonthKey)
+const { data, loading, error } = useDashboardData(
+  selected,
+  selectedOrg,
+  orgLeaf,
+  selectedFlowStage,
+  selectedFunnelKey,
+  selectedMonthKey,
+  selectedYear,
+)
 
 function onFunnelSelect(key: string): void {
   selectedFunnelKey.value = selectedFunnelKey.value === key ? null : key
