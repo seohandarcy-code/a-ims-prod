@@ -79,7 +79,7 @@
               v-for="ci in cluster.items"
               :key="ci.item.key"
               class="funnel-bar-col"
-              :class="{ 'wide-label': ci.item.key === 'irb_path', active: selectedKey === ci.item.key }"
+              :class="{ active: selectedKey === ci.item.key }"
               role="button"
               tabindex="0"
               @click="emit('select', ci.item.key)"
@@ -87,7 +87,6 @@
             >
               <div
                 class="funnel-bar"
-                :class="{ narrow: ci.item.key === 'irb_path' }"
                 :style="barStyle(ci)"
               />
               <div
@@ -105,7 +104,7 @@
               v-for="ci in cluster.items"
               :key="`${ci.item.key}-label`"
               class="funnel-label"
-              :class="{ 'wide-label': ci.item.key === 'irb_path', active: selectedKey === ci.item.key }"
+              :class="{ active: selectedKey === ci.item.key }"
               role="button"
               tabindex="0"
               @click="emit('select', ci.item.key)"
@@ -506,21 +505,12 @@ watch(
   flex-shrink: 0;
 }
 
-.funnel-bar-col.wide-label {
-  width: 84px;
-}
-
 .funnel-bar {
   position: absolute;
   left: 0;
   right: 0;
   border-radius: 0.32rem 0.32rem 0 0;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.funnel-bar.narrow {
-  left: 12px;
-  right: 12px;
 }
 
 .funnel-bar-col:hover .funnel-bar {
@@ -569,10 +559,6 @@ watch(
   word-break: keep-all;
   cursor: pointer;
   flex-shrink: 0;
-}
-
-.funnel-label.wide-label {
-  width: 84px;
 }
 
 .label-line {

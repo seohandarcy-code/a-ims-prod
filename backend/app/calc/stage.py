@@ -86,8 +86,9 @@ def _funnel_masks(df: pd.DataFrame) -> dict[str, pd.Series]:
     review_done_mask = leader_review_mask | center_review_mask
     review_incomplete_mask = progress_mask & ~review_done_mask
 
-    erp_mask = s("erp_registered") == "등록"
-    irb_path_mask = (s("irb_review") == "완료") & (s("it_pms") == "완료") & (s("contract_month_input") != "")
+    it_pms_type = s("it_pms_type").str.upper()
+    erp_mask = it_pms_type == "N"
+    irb_path_mask = it_pms_type == "Y"
     contract_done_mask = erp_mask | irb_path_mask
     contract_pending_mask = review_done_mask & ~contract_done_mask
 
@@ -158,8 +159,8 @@ FUNNEL_ITEMS: list[tuple[str, str, str, str]] = [
     ("center_review", "센터장 심의완료", "component", "review"),
     ("review_incomplete", "심의 미완료", "component", "review"),
     ("review_done", "심의 완료", "checkpoint", "review"),
-    ("erp", "ERP 등록", "component", "contract"),
-    ("irb_path", "IRB-ITPMS 계약", "component", "contract"),
+    ("erp", "IT-PMS외", "component", "contract"),
+    ("irb_path", "IT-PMS", "component", "contract"),
     ("contract_pending", "계약 미완료", "component", "contract"),
     ("contract_done", "계약 완료", "checkpoint", "contract"),
     ("settled", "정산 완료", "component", "settle"),

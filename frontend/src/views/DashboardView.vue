@@ -179,7 +179,7 @@ const kpiCards = computed<MiniKpiCard[]>(() => {
         number: (k.contract_done_sum / 100_000_000).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
         unit: '억',
       },
-      caption: '심의완료건 중, ERP등록 또는 계약',
+      caption: '심의완료건 중, IT-PMS구분 입력건',
       tone: 'contract',
       emphasizeValue: true,
     },

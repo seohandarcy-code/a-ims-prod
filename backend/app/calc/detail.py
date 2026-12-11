@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from app.calc.helpers import money_eok
+from app.calc.helpers import format_contract_type, money_eok
 from app.data.columns import COL
 
 # 상세 테이블에 노출할 컬럼(키, 라벨, 타입) — legacy DETAIL_TABLE_COLUMNS/DETAIL_COLUMN_CONFIGS 이식
@@ -23,9 +23,7 @@ DETAIL_COLUMNS: list[dict] = [
     {"key": "leader_opinion", "label": "팀장심의", "type": "text"},
     {"key": "center_opinion", "label": "센터장심의", "type": "text"},
     {"key": "review_month", "label": "심의월", "type": "text"},
-    {"key": "erp_registered", "label": "ERP등록(CPMS포함)", "type": "text"},
-    {"key": "it_pms", "label": "IT-PMS", "type": "text"},
-    {"key": "contract_complete_flag", "label": "계약완료", "type": "text"},
+    {"key": "contract_complete_flag", "label": "계약완료구분", "type": "text"},
     {"key": "contract_month_input", "label": "계약월", "type": "text"},
     {"key": "planned_cost", "label": "투자비(연초계획)", "type": "money"},
     {"key": "increase", "label": "증액", "type": "money"},
@@ -45,8 +43,6 @@ DETAIL_SEARCH_KEYS = [
     "part",
     "plan_type",
     "leader_opinion",
-    "erp_registered",
-    "it_pms",
     "contract_complete_flag",
     "investment_complete",
 ]
@@ -76,10 +72,7 @@ def build_detail_rows(df: pd.DataFrame) -> list[dict]:
                 "leader_opinion": row[COL["leader_opinion"]],
                 "center_opinion": row[COL["center_opinion"]],
                 "review_month": row[COL["review_month"]],
-                "erp_registered": row[COL["erp_registered"]],
-                "irb_review": row[COL["irb_review"]],
-                "it_pms": row[COL["it_pms"]],
-                "contract_complete_flag": row[COL["contract_complete_flag"]],
+                "contract_complete_flag": format_contract_type(row[COL["it_pms_type"]]),
                 "contract_month_input": row[COL["contract_month_input"]],
                 "planned_cost": money_eok(row[COL["planned_cost"]]),
                 "increase": money_eok(row[COL["increase"]]),

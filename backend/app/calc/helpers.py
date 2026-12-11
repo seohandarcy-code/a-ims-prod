@@ -165,15 +165,20 @@ def unique_sorted(series: pd.Series) -> list[str]:
 
 
 def is_contract_completed(row: pd.Series) -> bool:
-    """계약완료 판정: ERP등록 완료 또는 (IRB심의·IT-PMS 완료 + 계약월_입력 존재)."""
-    if str(row.get(COL["erp_registered"], "")).strip() == "등록":
-        return True
+    """계약완료 판정: IT-PMS구분(Y/N)이 입력되어 있으면 완료(값이 없으면 미완료)."""
+    return bool(str(row.get(COL["it_pms_type"], "")).strip())
 
-    irb_done = str(row.get(COL["irb_review"], "")).strip() == "완료"
-    pms_done = str(row.get(COL["it_pms"], "")).strip() == "완료"
-    has_contract_month = bool(str(row.get(COL["contract_month_input"], "")).strip())
 
-    return irb_done and pms_done and has_contract_month
+def format_contract_type(value) -> str:
+    """IT-PMS구분(Y/N) -> 상세 리스트 "계약완료구분" 표시값. 미완료 건은 빈 문자열."""
+    text = str(value).strip().upper()
+
+    if text == "Y":
+        return "IT-PMS"
+    if text == "N":
+        return "IT-PMS외"
+
+    return ""
 
 
 def is_review_completed(row: pd.Series) -> bool:
