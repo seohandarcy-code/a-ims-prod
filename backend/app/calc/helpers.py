@@ -164,48 +164,6 @@ def unique_sorted(series: pd.Series) -> list[str]:
     return sorted(values)
 
 
-def is_po_completed_value(value) -> bool:
-    status = str(value).strip()
-
-    completed = (
-        status in ["완료", "Y", "y", "Yes", "YES", "yes", "O", "o", "완료됨", "품의완료"]
-        or (
-            "완료" in status
-            and not any(block in status for block in ["미완료", "미완", "미진행"])
-        )
-    )
-
-    return completed
-
-
-def is_contract_registered_value(value) -> bool:
-    status = str(value).strip()
-
-    registered = (
-        status in ["완료", "Y", "y", "Yes", "YES", "yes", "O", "o", "등록", "계약등록"]
-        or (
-            "완료" in status
-            and not any(block in status for block in ["미완료", "미완", "미진행"])
-        )
-    )
-
-    return registered
-
-
-def count_po_completed(df: pd.DataFrame) -> int:
-    if df.empty or COL["po_done"] not in df.columns:
-        return 0
-
-    return int(df[COL["po_done"]].map(is_po_completed_value).sum())
-
-
-def count_contract_registered(df: pd.DataFrame) -> int:
-    if df.empty or COL["contract_done"] not in df.columns:
-        return 0
-
-    return int(df[COL["contract_done"]].map(is_contract_registered_value).sum())
-
-
 def is_contract_completed(row: pd.Series) -> bool:
     """계약완료 판정: ERP등록 완료 또는 (IRB심의·IT-PMS 완료 + 계약월_입력 존재)."""
     if str(row.get(COL["erp_registered"], "")).strip() == "등록":
@@ -223,15 +181,3 @@ def is_review_completed(row: pd.Series) -> bool:
     if str(row.get(COL["center_need"], "")).strip() == "필요":
         return str(row.get(COL["center_opinion"], "")).strip() == "승인"
     return str(row.get(COL["leader_opinion"], "")).strip() == "승인"
-
-
-def make_invest_signal(row: pd.Series, current_month: int, po_done_col: str, plan_month_col: str) -> str:
-    if is_po_completed_value(row.get(po_done_col, "")):
-        return "🟢"
-
-    planned_month = extract_month(row.get(plan_month_col, ""))
-
-    if planned_month is not None and planned_month < current_month:
-        return "🟡"
-
-    return "⚪"

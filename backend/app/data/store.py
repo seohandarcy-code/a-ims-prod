@@ -45,8 +45,6 @@ CUSTOM_COLUMN_TYPES = ("text", "money", "date")
 # 계산용 정규화본에서 값이 조용히 덮어써지므로 예약어로 막는다.
 _RESERVED_COLUMN_NAMES = {
     "집행률",
-    "품의율",
-    "미집행금액",
     "담당자변경",
     "투자명변경",
     "심의예정월_숫자",

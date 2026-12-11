@@ -6,7 +6,6 @@ from fastapi import APIRouter, Depends, Query
 from app.api.deps import CommonFilters, require_viewer
 from app.calc.detail import DETAIL_COLUMNS, DETAIL_SEARCH_KEYS, build_detail_rows
 from app.calc.helpers import extract_month, is_contract_completed, is_review_completed, safe_divide, unique_sorted
-from app.calc.kpi import calculate_kpi_values
 from app.calc.org import filter_by_selected_org
 from app.calc.stage import flow_stage_mask, funnel_key_mask, make_progress_funnel
 from app.calc.monthly import monthly_compare_records

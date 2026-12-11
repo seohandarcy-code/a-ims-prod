@@ -23,10 +23,6 @@ COL = {
     "invest_cost": "투자비",
     "increase": "증액",
     "transfer": "예산전용",
-    "po_done": "기본품의완료",
-    "contract_done": "계약등록",
-    "contract_month": "계약_월",
-    "po_amount": "기본품의금액",
     "progress_stage": "기성단계",
     "progress_month": "기성_월",
     "progress_amount": "기성_금액",
@@ -48,7 +44,6 @@ MONEY_COLS = [
     COL["invest_cost"],
     COL["increase"],
     COL["transfer"],
-    COL["po_amount"],
     COL["executed_amount"],
     COL["execution_po_amount"],
     COL["contract_amount_input"],
@@ -72,10 +67,6 @@ FIELD_TYPES: dict[str, str] = {
     COL["invest_cost"]: "money",
     COL["increase"]: "money",
     COL["transfer"]: "money",
-    COL["po_done"]: "status",
-    COL["contract_done"]: "status",
-    COL["contract_month"]: "month",
-    COL["po_amount"]: "money",
     COL["progress_month"]: "month_list",
     COL["progress_amount"]: "money_list",
     COL["progress_month_pred"]: "month_list",
@@ -98,10 +89,6 @@ FIELD_PLACEHOLDERS: dict[str, str] = {
     COL["invest_cost"]: "숫자만 입력 (예: 480000000)",
     COL["increase"]: "숫자만 입력 (없으면 0)",
     COL["transfer"]: "숫자만 입력 (없으면 0)",
-    COL["po_done"]: "완료 / 미완료",
-    COL["contract_done"]: "등록 / 미등록",
-    COL["contract_month"]: "예: 1월",
-    COL["po_amount"]: "숫자만 입력 (예: 434329602)",
     COL["progress_month"]: "슬래시로 구분 (예: 11월/12월)",
     COL["progress_amount"]: "슬래시로 구분, 월 개수와 동일 (예: 162873600/162873600)",
     COL["progress_month_pred"]: "슬래시로 구분 (예: 11월/12월)",
@@ -125,7 +112,7 @@ PROGRESS_PAIRS: list[tuple[str, str]] = [
 # "OO_PJT")를 흉내 내지 말 것.
 PJT_TOTAL_LABEL = "전체"
 
-SIDEBAR_FILTER_KEYS = ["org", "plan_type", "po_done", "leader_opinion", "center_need"]
+SIDEBAR_FILTER_KEYS = ["org", "plan_type", "leader_opinion", "center_need"]
 
 
 def resolve_col(column_key_or_name: str) -> str:

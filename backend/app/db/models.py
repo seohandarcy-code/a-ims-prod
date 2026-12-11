@@ -7,7 +7,7 @@ DataFrame(한글 헤더)을 주고받는 구조라(app/data/store.py, app/calc/*
 
 investment_rows의 컬럼 목록은 app/data/columns.py의 COL 딕셔너리에서
 그대로 가져온다 — COL이 유일한 정답(single source of truth)이고, 여기서
-39개 필드를 다시 하드코딩하면 두 곳이 어긋날 위험이 생긴다.
+필드를 다시 하드코딩하면 두 곳이 어긋날 위험이 생긴다.
 """
 from __future__ import annotations
 

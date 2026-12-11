@@ -196,6 +196,53 @@ Step(10/20/30/40/50/80) 금액 합계 + 총합계 표를 만들어 미리보기/
 `investment_rows`/DB를 전혀 건드리지 않는 순수 변환 도구라 연도 개념도 없다.
 Step이 허용된 6개 값 밖이면 집계에서 제외하고 제외 건수를 응답에 같이 보여준다.
 
+### 입력 양식 정리 1단계 — 기본품의완료/계약등록/계약_월/기본품의금액 삭제 (완료, 2026-12-11)
+
+26년/27년 다년도 운영을 시작하며 입력 양식을 다시 점검하던 중, 아래 4개 컬럼이
+종합현황/상세현황(숨김 처리된 탭 포함) 어디에도 쓰이지 않는 "유령" 입력 필드로
+확인됐다 — 오너가 이후로도 입력 양식을 계속 정리해 나가기로 하면서 그 첫 삭제
+대상으로 확정했다.
+
+- **기본품의완료**(`po_done`)/**계약등록**(`contract_done`): 과거 "투자 신호등"
+  표시용이었으나 2026-08-11 신호등 자체가 제거되면서, 이 값을 읽던 함수
+  (`count_po_completed`/`make_invest_signal`/`count_contract_registered`,
+  `app/calc/helpers.py`)를 아무도 호출하지 않는 죽은 코드로 남아 있었다. 전부 삭제.
+- **계약_월**(`contract_month`): 실제 계약월은 이미 `계약월_입력`(`contract_month_input`)
+  으로 대체돼 있었고, 레거시 `계약_월` 자체는 코드 어디서도 참조되지 않았다.
+- **기본품의금액**(`po_amount`): `app/calc/kpi.py`의 `calculate_kpi_values()`가 이
+  값으로 KPI(`po_sum`/`po_done_count`/레거시 기준 `execution_rate`)를 계산하고
+  있었는데, **`app/api/dashboard.py`가 이 함수를 import만 하고 호출하지 않는 죽은
+  코드**였다(실제 KPI는 전부 `execution_po_amount` 기준으로 재정의돼 있었다). 이
+  함수만 쓰던 `app/calc/kpi.py` 모듈 자체를 삭제. `normalize.py`의 `품의율`/
+  `미집행금액` 파생컬럼(둘 다 `po_amount` 기반, 어디에도 노출 안 됨)도 같이 삭제.
+- DB 레벨에서는 `app/db/models.py`의 `investment_rows`가 `COL`에서 컬럼을 직접
+  생성하므로, `COL`에서 4개 키를 빼는 것만으로 **새 테이블 정의**에는 반영되지만
+  **이미 만들어진 DB의 실제 컬럼은 안 사라진다** — 신규 Alembic 마이그레이션
+  (`0004_drop_legacy_po_fields.py`)으로 `investment_rows`에서 4개 컬럼을
+  `batch_alter_table`로 drop했다(PK/FK 변경이 없는 단순 컬럼 삭제라 SQLite/
+  PostgreSQL 양쪽에 동일 코드로 적용 가능 — `0003`의 PK 변경 때와 달리 수동
+  rename/recreate가 필요 없었다).
+- **실수 하나 발견·수정**: 마이그레이션 초안에서 Korean 헤더 문자열
+  (`"기본품의완료"` 등)을 컬럼명으로 쓰다가 PostgreSQL에서
+  `UndefinedColumn`으로 실패했다 — `investment_rows`의 실제 DB 컬럼명은
+  `COL`의 "값"(한글 헤더, `.dat` 파일/계산 계층 전용 이름)이 아니라 **"키"**다
+  (`app/db/models.py`가 `for key in COL`로 Column을 생성). `po_done`/
+  `contract_done`/`contract_month`/`po_amount`(영문 키)로 고쳐서 재실행해
+  해결 — 로컬 PostgreSQL(`ims_dev`)에 실제로 적용해 컬럼 40개→36개, 기존
+  2026년 34행/2027년 12행이 그대로 보존되는 것까지 확인했다.
+- 시딩 소스 `.dat` 파일에도 같은 4개 컬럼이 남아있으면 `app/db/seed.py`의
+  `extra_headers` 로직상 다음 재시딩 때 "커스텀 컬럼"으로 자동 등록돼버리므로,
+  라이브 시딩 소스 2개(`backend/data/base/raw_dt_new3.dat`,
+  `backend/data/base/raw_2027_mock.dat`, `app/config.py`의 `BASE_FILE`/
+  `BASE_FILE_2027`)에서도 같이 제거했다(과거 스냅샷인 `raw_2026_07.dat`/
+  `raw_dt_new.dat`/`raw_dt_new2*.dat`는 `DATA_CHANGES*.md`가 기록하는 역사적
+  자료라 손대지 않음). 입력 양식 전체 헤더를 한눈에 보려고 새로 만든
+  `backend/data/dat_ref/input_form_header.dat`도 35개 컬럼으로 재생성했다.
+- 관리자 "원본 데이터" 편집 화면은 `raw_df.columns`(DB 조회 결과)로부터
+  컬럼 목록을 완전히 동적으로 만들므로(`app/api/admin.py`의 `get_raw_data`),
+  프론트엔드는 수정할 필요가 없었다 — 컬럼이 DB에서 사라지면 화면에서도
+  자동으로 사라진다.
+
 ### PDEP 실연동 (예정, 착수 전 확인/검토할 것)
 
 - **접속 정보**: 사내 PDEP이 제공하는 PostgreSQL 인스턴스 주소/자격증명/버전

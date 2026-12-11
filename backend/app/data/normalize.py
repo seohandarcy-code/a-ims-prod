@@ -60,16 +60,6 @@ def normalize_data(df: pd.DataFrame, year: int = CURRENT_YEAR) -> pd.DataFrame:
         0,
     )
 
-    df["품의율"] = np.where(
-        df[COL["invest_cost"]] > 0,
-        df[COL["po_amount"]] / df[COL["invest_cost"]] * 100,
-        0,
-    )
-
-    df["미집행금액"] = (
-        df[COL["po_amount"]] - df[COL["executed_amount"]]
-    ).clip(lower=0)
-
     df["심의예정월_숫자"] = df[COL["leader_plan_month"]].map(lambda v: extract_month(v, year))
     df["심의진행월_숫자"] = df[COL["review_month"]].map(lambda v: extract_month(v, year))
 
