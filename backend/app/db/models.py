@@ -68,6 +68,19 @@ allowed_users = Table(
     Column("created_at", Text, nullable=False),
 )
 
+# 관리자 "화면 관리" 탭에서 켜고 끄는/순서를 바꾸는 화면·탭(2026-12-27, 26년/27년
+# 종합현황 탭 토글 신설 + 순서 변경 추가) — allowed_users와 같은 성격의 단순 flat
+# 메타데이터 테이블이다. 알려진 screen_key 목록은
+# app/data/screen_settings_store.py의 KNOWN_SCREENS가 유일한 정답.
+screen_settings = Table(
+    "screen_settings",
+    metadata,
+    Column("screen_key", Text, primary_key=True),
+    Column("label", Text, nullable=False),
+    Column("enabled", Boolean, nullable=False, server_default="1"),
+    Column("sort_order", Integer, nullable=False, server_default="0"),
+)
+
 # 연도별 단일 슬롯 백업 — 편집 직전 전체 상태를 JSON으로 통째로 저장해 "바로 이전
 # 상태 1개"만 되돌릴 수 있게 한다(기존 REV_BACKUP_FILE과 동일한 의미). PK를 고정값
 # id=1 대신 연도로 둬서, 연도별로 되돌리기가 서로 독립적으로 동작한다.

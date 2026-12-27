@@ -30,7 +30,7 @@ DETAIL_COLUMNS: list[dict] = [
     {"key": "transfer", "label": "예산전용", "type": "money"},
     {"key": "invest_cost", "label": "투자비", "type": "money"},
     {"key": "contract_amount_input", "label": "계약금액", "type": "money"},
-    {"key": "executed_amount", "label": "집행금액(실행품의금액)", "type": "money"},
+    {"key": "executed_amount", "label": "집행금액", "type": "money"},
     {"key": "execution_rate", "label": "집행률", "type": "progress"},
     {"key": "investment_complete", "label": "투자완료", "type": "text"},
 ]
@@ -79,8 +79,7 @@ def build_detail_rows(df: pd.DataFrame) -> list[dict]:
                 "transfer": transfer_display,
                 "invest_cost": money_eok(row[COL["invest_cost"]]),
                 "contract_amount_input": money_eok(row[COL["contract_amount_input"]]),
-                "execution_po_amount": money_eok(row[COL["execution_po_amount"]]),
-                "executed_amount": money_eok(row[COL["executed_amount"]]),
+                "executed_amount": money_eok(row["기성처리금액_합계"]),
                 "execution_rate": round(float(row["집행률"]), 1),
                 "investment_complete": row[COL["investment_complete"]],
             }

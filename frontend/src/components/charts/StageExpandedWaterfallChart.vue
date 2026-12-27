@@ -69,6 +69,36 @@
           </span>
         </div>
 
+        <!-- 심의중/계약중 오벌 배지(2026-12-27, 요청에 따라 "심의 미완료"/"계약 미완료"
+             막대를 없애고 대체) — 화살표와 동일한 중간점 좌표를 재사용해 각각 진행→심의,
+             심의→계약 화살표 바로 위에 띄운다(B안: 도착 단계색 워시 배경 + 펄스 점 아이콘). -->
+        <div class="funnel-arrow-badges">
+          <span
+            v-if="arrowBadges.review"
+            class="arrow-badge po"
+            :class="{ active: selectedKey === 'review_incomplete' }"
+            :style="{ left: arrowBadges.review.left + 'px', top: arrowBadges.review.top + 'px' }"
+            role="button"
+            tabindex="0"
+            @click="emit('select', 'review_incomplete')"
+            @keydown.enter="emit('select', 'review_incomplete')"
+          >
+            <span class="dot" />{{ arrowBadges.review.label }} {{ arrowBadges.review.count.toLocaleString() }}건
+          </span>
+          <span
+            v-if="arrowBadges.contract"
+            class="arrow-badge contract"
+            :class="{ active: selectedKey === 'contract_pending' }"
+            :style="{ left: arrowBadges.contract.left + 'px', top: arrowBadges.contract.top + 'px' }"
+            role="button"
+            tabindex="0"
+            @click="emit('select', 'contract_pending')"
+            @keydown.enter="emit('select', 'contract_pending')"
+          >
+            <span class="dot" />{{ arrowBadges.contract.label }} {{ arrowBadges.contract.count.toLocaleString() }}건
+          </span>
+        </div>
+
         <div
           v-for="(cluster, clusterIdx) in clusters"
           :key="cluster.key"
@@ -197,7 +227,10 @@ const HIDDEN_BAR_KEYS = new Set(['drop', 'team_transfer'])
 // 이탈(미완료) 항목 판정을 배열의 "마지막 인덱스"가 아니라 key 집합으로 고정한다 — Drop을
 // plan 클러스터 배열에서 아예 빼버리면 plan_out이 새 마지막 항목이 되어 기존의 인덱스 기반
 // 판정으로는 잘못 회색/이탈 처리되기 때문(2026-08-11 frontend-dev 검토에서 확인된 실제 버그 위험).
-const TRAILING_KEYS = new Set(['review_incomplete', 'contract_pending', 'unsettled'])
+// review_incomplete/contract_pending은 2026-12-27부터 막대가 아니라 화살표 위 오벌
+// 배지(arrowBadges)로 그려지므로(kind="badge", clusters 계산에서 이미 제외됨) 더 이상
+// 이탈 막대로 취급하지 않는다 — 정산미완료(unsettled)만 막대로 남는다.
+const TRAILING_KEYS = new Set(['unsettled'])
 
 // 구성요소(component)만 클러스터로 묶는다 — 체크포인트는 더 이상 막대로 그리지 않으므로
 // 배열에서 완전히 제외한다(단, props.items 자체는 16개 그대로 유지 — 필터 계약 불변).
@@ -232,10 +265,11 @@ function groupLabelCount(key: string): number {
 }
 
 // HIDDEN_BAR_KEYS에 속한 항목을 props.items(FUNNEL_ITEMS) 순서 그대로 칩으로 그린다 —
-// 타팀이관/Drop 순서는 백엔드 FUNNEL_ITEMS 배열 순서가 그대로 결정한다.
+// 타팀이관/Drop 순서는 백엔드 FUNNEL_ITEMS 배열 순서가 그대로 결정한다. 0건이면 칩 자체를
+// 숨긴다(2026-12-27 오너 요청 — 데이터에 없는 계획구분은 버튼이 자동으로 사라져야 함).
 const sideChips = computed(() =>
   props.items
-    .filter((item) => HIDDEN_BAR_KEYS.has(item.key))
+    .filter((item) => HIDDEN_BAR_KEYS.has(item.key) && item.count > 0)
     .map((item) => ({ key: item.key, label: item.label, count: item.count })),
 )
 
@@ -254,14 +288,15 @@ const GROUP_COLORS: Record<ProgressFunnelItem['group'], string> = {
   settle: STAGE.execution,
 }
 const GRAY = 'var(--trailing-gray)'
-// "전체 투자계획"(neutral-fill)보다 살짝 옅은 톤 — 계획/계획외만 이 톤을 쓴다
-// (2026-08-07 오너 요청, Drop은 더 이상 막대로 그리지 않는다).
+// "전체 투자계획"(neutral-fill)보다 살짝 옅은 톤 — "plan" 그룹의 막대(계획/계획외 및
+// 향후 "26년이월" 같은 새 진행 계획구분 값)는 전부 이 톤을 쓴다(2026-08-07 오너 요청,
+// Drop/타팀이관은 애초에 막대로 안 그려짐). 2026-12-27부터는 고정 키 Set 대신 group으로
+// 판정해, 새 계획구분 값이 추가돼도 코드 수정 없이 같은 톤을 자동으로 받는다.
 const NEUTRAL_FILL_LIGHT = 'var(--neutral-fill-light)'
-const LIGHT_PLAN_KEYS = new Set(['plan', 'plan_out'])
 
 function barColor(item: ProgressFunnelItem, trailing: boolean): string {
   if (trailing) return GRAY
-  if (LIGHT_PLAN_KEYS.has(item.key)) return NEUTRAL_FILL_LIGHT
+  if (item.group === 'plan') return NEUTRAL_FILL_LIGHT
   return GROUP_COLORS[item.group]
 }
 
@@ -329,6 +364,46 @@ watch(
   () => props.items,
   () => nextTick(measureArrows),
 )
+
+// 심의중/계약중 오벌 배지 위치 — 그룹 칩 사이 화살표 중간점(arrowPoints)을 그대로
+// 재사용하고, 화살표 선 위로 띄우는 오프셋만 더한다(2026-12-27, B안). arrowPoints[0]은
+// "진행 투자계획"↔"심의 완료" 칩 사이(심의중), arrowPoints[1]은 "심의 완료"↔"계약 완료"
+// 칩 사이(계약중) — "계약 완료"↔"투자 완료" 사이(arrowPoints[2])에는 배지를 두지 않는다
+// (정산미완료는 이번 변경 범위 밖, 막대로 그대로 유지).
+const ARROW_BADGE_LIFT = 18
+
+interface ArrowBadge {
+  left: number
+  top: number
+  label: string
+  count: number
+}
+
+const arrowBadges = computed<{ review?: ArrowBadge; contract?: ArrowBadge }>(() => {
+  const badges: { review?: ArrowBadge; contract?: ArrowBadge } = {}
+  const reviewItem = props.items.find((i) => i.key === 'review_incomplete')
+  const contractItem = props.items.find((i) => i.key === 'contract_pending')
+  const reviewPoint = arrowPoints.value[0]
+  const contractPoint = arrowPoints.value[1]
+
+  if (reviewItem && reviewPoint) {
+    badges.review = {
+      left: reviewPoint.left,
+      top: reviewPoint.top - ARROW_BADGE_LIFT,
+      label: reviewItem.label,
+      count: reviewItem.count,
+    }
+  }
+  if (contractItem && contractPoint) {
+    badges.contract = {
+      left: contractPoint.left,
+      top: contractPoint.top - ARROW_BADGE_LIFT,
+      label: contractItem.label,
+      count: contractItem.count,
+    }
+  }
+  return badges
+})
 </script>
 
 <style scoped>
@@ -480,6 +555,69 @@ watch(
   display: flex;
   align-items: center;
   line-height: 0;
+}
+
+/* 심의중/계약중 오벌 배지(2026-12-27, B안) — 화살표 위치를 그대로 쓰되 pointer-events는
+   배지 칩 자신에게만 열어둔다(컨테이너는 화살표 레이어처럼 absolute 전체를 덮으므로). */
+.funnel-arrow-badges {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.arrow-badge {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.28rem 0.7rem;
+  border-radius: 999px;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: box-shadow 0.15s ease;
+}
+
+.arrow-badge:hover,
+.arrow-badge.active {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.arrow-badge.po {
+  background: var(--stage-po-wash);
+  color: var(--stage-po-ink);
+}
+
+.arrow-badge.contract {
+  background: var(--stage-contract-wash);
+  color: var(--stage-contract-ink);
+}
+
+.arrow-badge .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: arrow-badge-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes arrow-badge-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrow-badge .dot {
+    animation: none;
+  }
 }
 
 .funnel-cluster {

@@ -63,11 +63,12 @@ def monthly_progress_table(df: pd.DataFrame, current_month: int | None = None) -
     monthly.loc[monthly["월"] > actual_max_month, "누적기성금액"] = np.nan
     monthly["누적기성금액_예측"] = monthly["기성금액_예측"].cumsum()
 
-    # 종합현황 "계약 집행" 카드와 동일하게 실행품의금액을 분모로 쓴다.
-    base_amount = df[COL["execution_po_amount"]].sum()
+    # 종합현황 "계약 집행" 카드와 동일하게 계약금액_입력을 분모로 쓴다(2026-12-27부터
+    # 실행품의금액 대신 — 화면은 이미 이 금액을 "계약금액"으로 표시하고 있었다).
+    base_amount = df[COL["contract_amount_input"]].sum()
 
     # np.where는 인자를 모두 즉시 평가하므로 base_amount==0(정수 dtype)일 때 분기 밖에서도
-    # ZeroDivisionError가 발생한다(예: 실행품의금액이 아직 0인 조직/파트 drill-down) — 나눗셈
+    # ZeroDivisionError가 발생한다(예: 계약금액_입력이 아직 0인 조직/파트 drill-down) — 나눗셈
     # 자체를 조건 안으로 옮겨 회피한다.
     if base_amount > 0:
         monthly["누적집행률"] = monthly["누적기성금액"] / base_amount * 100

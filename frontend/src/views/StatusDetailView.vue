@@ -169,7 +169,7 @@
                 :key="row.org"
                 :label="row.org"
                 :filled="toEok(row.executed_amount)"
-                :total="toEok(row.execution_po_amount)"
+                :total="toEok(row.contract_amount)"
                 unit="억"
                 :decimals="1"
                 :color="STAGE.execution"
@@ -271,7 +271,7 @@ const executionCards = computed<MiniKpiCard[]>(() => {
   if (!data.value) return []
   const s = data.value.execution_monitoring.summary
   return [
-    { label: '계약금액', value: `${toEok(s.execution_po_sum)} 억`, tone: 'execution' },
+    { label: '계약금액', value: `${toEok(s.contract_amount_sum)} 억`, tone: 'execution' },
     { label: '집행금액', value: `${toEok(s.executed_sum)} 억`, tone: 'execution' },
     { label: '계약 집행율', value: `${s.amount_execution_rate.toFixed(1)}%`, tone: s.amount_execution_rate >= 70 ? 'good' : 'execution' },
     { label: '집행 완료건', value: `${s.investment_done_count.toLocaleString()} 건`, tone: 'execution' },

@@ -5,7 +5,15 @@ from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import CommonFilters, require_viewer
 from app.calc.detail import DETAIL_COLUMNS, DETAIL_SEARCH_KEYS, build_detail_rows
-from app.calc.helpers import extract_month, is_contract_completed, is_review_completed, safe_divide, unique_sorted
+from app.calc.helpers import (
+    extract_month,
+    is_contract_completed,
+    is_known_plan_type,
+    is_progress_plan_type,
+    is_review_completed,
+    safe_divide,
+    unique_sorted,
+)
 from app.calc.org import filter_by_selected_org
 from app.calc.stage import flow_stage_mask, funnel_key_mask, make_progress_funnel
 from app.calc.monthly import monthly_compare_records
@@ -58,12 +66,13 @@ def get_dashboard(
             | detail_rows_df[COL["leader_plan_month"]].map(lambda v: extract_month(v) == month_key)
         ]
 
-    # "전체 투자계획"(계획+계획외+타팀이관+Drop)과 "진행 투자계획"(타팀이관/Drop 제외
-    # 계획+계획외) KPI 카드용 스코프.
-    plan_total_df = detail_filtered_df[
-        detail_filtered_df[COL["plan_type"]].isin(["계획", "계획외", "타팀이관", "Drop"])
-    ]
-    plan_progress_df = detail_filtered_df[detail_filtered_df[COL["plan_type"]].isin(["계획", "계획외"])]
+    # "전체 투자계획"(계획구분 입력값 전부)과 "진행 투자계획"(타팀이관/Drop 제외) KPI
+    # 카드용 스코프. 2026-12-27부터 계획/계획외를 하드코딩하지 않고 "탈락 2종(타팀이관/
+    # Drop) 제외 전부"로 일반화했다 — "26년이월" 같은 새 계획구분 값이 추가돼도 코드
+    # 수정 없이 이 두 KPI에 자동 반영된다(app/calc/helpers.py의 is_known_plan_type/
+    # is_progress_plan_type, app/calc/stage.py의 퍼널 집계와 동일 기준 공유).
+    plan_total_df = detail_filtered_df[detail_filtered_df[COL["plan_type"]].map(is_known_plan_type)]
+    plan_progress_df = detail_filtered_df[detail_filtered_df[COL["plan_type"]].map(is_progress_plan_type)]
 
     # "심의 완료"(센터장_심의필요='필요'면 센터장 심의, 아니면 팀장 심의 승인 기준) KPI 카드용 스코프.
     if org_filtered_df.empty:
@@ -81,7 +90,7 @@ def get_dashboard(
     else:
         contract_done_mask = org_filtered_df.apply(is_contract_completed, axis=1)
         contract_done_count = int(contract_done_mask.sum())
-        contract_done_sum = float(org_filtered_df.loc[contract_done_mask, COL["execution_po_amount"]].sum())
+        contract_done_sum = float(org_filtered_df.loc[contract_done_mask, COL["contract_amount_input"]].sum())
 
     # "투자 완료"(투자완료='완료' 기준, 정산액=기성처리금액_합계) KPI 카드용 스코프.
     if org_filtered_df.empty:
@@ -90,12 +99,14 @@ def get_dashboard(
     else:
         investment_done_mask = org_filtered_df[COL["investment_complete"]].astype(str).str.strip() == "완료"
         investment_done_count = int(investment_done_mask.sum())
-        investment_done_sum = float(org_filtered_df.loc[investment_done_mask, COL["executed_amount"]].sum())
+        investment_done_sum = float(org_filtered_df.loc[investment_done_mask, "기성처리금액_합계"].sum())
 
-    # "계약 집행율"(기성처리금액_합계 / 실행품의금액 기준 — 계약완료 건에 한정된 정산 진행률) KPI 카드용 스코프.
-    executed_amount_total = float(org_filtered_df[COL["executed_amount"]].sum())
-    execution_po_amount_total = float(org_filtered_df[COL["execution_po_amount"]].sum())
-    amount_execution_rate = safe_divide(executed_amount_total, execution_po_amount_total) * 100
+    # "계약 집행율"(기성처리금액_합계 / 계약금액_입력 기준 — 계약완료 건에 한정된 정산 진행률) KPI 카드용 스코프.
+    # 2026-12-27부터 분모는 실행품의금액 대신 계약금액_입력을 쓴다(화면은 이미 이 금액을
+    # "계약금액"으로 표시하고 있었다 — 이름과 의미를 일치시키는 변경).
+    executed_amount_total = float(org_filtered_df["기성처리금액_합계"].sum())
+    contract_amount_total = float(org_filtered_df[COL["contract_amount_input"]].sum())
+    amount_execution_rate = safe_divide(executed_amount_total, contract_amount_total) * 100
 
     executive_kpi = {
         "total_count": int(len(plan_total_df)),

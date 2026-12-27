@@ -12,21 +12,23 @@ PART_KEY_SEP = "::"
 
 
 def org_execution_table(selected_df: pd.DataFrame, total_df: pd.DataFrame | None = None) -> list[dict]:
-    """조직별 집행 현황 — 종합현황 "계약 집행" 카드와 동일하게 실행품의금액을 분모로 쓴다."""
+    """조직별 집행 현황 — 종합현황 "계약 집행" 카드와 동일하게 계약금액_입력을 분모로 쓴다
+    (2026-12-27부터 실행품의금액 대신 — 화면은 이미 이 금액을 "계약금액"으로 표시하고
+    있었다). executed_amount는 기성_월/기성_금액에서 계산된 기성처리금액_합계다."""
     rows: list[dict] = []
 
     if total_df is not None and not total_df.empty:
-        execution_po_sum = float(total_df[COL["execution_po_amount"]].sum())
-        executed_sum = float(total_df[COL["executed_amount"]].sum())
+        contract_amount_sum = float(total_df[COL["contract_amount_input"]].sum())
+        executed_sum = float(total_df["기성처리금액_합계"].sum())
         rows.append(
             {
                 "org": PJT_TOTAL_LABEL,
                 "count": len(total_df),
                 "invest_cost": float(total_df[COL["invest_cost"]].sum()),
-                "execution_po_amount": execution_po_sum,
+                "contract_amount": contract_amount_sum,
                 "executed_amount": executed_sum,
-                "unexecuted_amount": max(execution_po_sum - executed_sum, 0),
-                "execution_rate": safe_divide(executed_sum, execution_po_sum) * 100,
+                "unexecuted_amount": max(contract_amount_sum - executed_sum, 0),
+                "execution_rate": safe_divide(executed_sum, contract_amount_sum) * 100,
             }
         )
 
@@ -34,22 +36,22 @@ def org_execution_table(selected_df: pd.DataFrame, total_df: pd.DataFrame | None
         grouped = selected_df.groupby(COL["org"], as_index=False).agg(
             count=(COL["no"], "count"),
             invest_cost=(COL["invest_cost"], "sum"),
-            execution_po_amount=(COL["execution_po_amount"], "sum"),
-            executed_amount=(COL["executed_amount"], "sum"),
+            contract_amount=(COL["contract_amount_input"], "sum"),
+            executed_amount=("기성처리금액_합계", "sum"),
         )
         grouped = grouped.sort_values(COL["org"])
 
         for _, r in grouped.iterrows():
-            unexecuted = max(float(r["execution_po_amount"]) - float(r["executed_amount"]), 0)
+            unexecuted = max(float(r["contract_amount"]) - float(r["executed_amount"]), 0)
             rows.append(
                 {
                     "org": str(r[COL["org"]]),
                     "count": int(r["count"]),
                     "invest_cost": float(r["invest_cost"]),
-                    "execution_po_amount": float(r["execution_po_amount"]),
+                    "contract_amount": float(r["contract_amount"]),
                     "executed_amount": float(r["executed_amount"]),
                     "unexecuted_amount": unexecuted,
-                    "execution_rate": safe_divide(r["executed_amount"], r["execution_po_amount"]) * 100,
+                    "execution_rate": safe_divide(r["executed_amount"], r["contract_amount"]) * 100,
                 }
             )
 

@@ -41,13 +41,24 @@ def test_check_import_dataframe_valid_case():
     assert result.row_count == len(df)
 
 
-def test_check_import_dataframe_rejects_missing_columns():
-    df = read_dat(BASE_FILE).drop(columns=["투자명"])
+def test_check_import_dataframe_rejects_missing_no_column():
+    df = read_dat(BASE_FILE).drop(columns=["NO"])
 
     result = check_import_dataframe(df)
 
     assert not result.ok
-    assert any("투자명" in e for e in result.errors)
+    assert any("NO" in e for e in result.errors)
+
+
+def test_check_import_dataframe_accepts_partial_columns():
+    # "투자 계획 리스트" 외 컬럼을 아직 안 채운 붙여넣기를 흉내낸다(2026-12-27,
+    # NO 외 컬럼은 더 이상 필수가 아니다).
+    df = read_dat(BASE_FILE).drop(columns=["투자명", "담당자", "계약금액_입력"])
+
+    result = check_import_dataframe(df)
+
+    assert result.ok
+    assert not result.errors
 
 
 def test_check_import_dataframe_rejects_duplicate_no():

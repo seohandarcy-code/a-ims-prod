@@ -163,7 +163,8 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { fetchAuthMode, SSO_LOGIN_URL, SSO_SILENT_LOGIN_URL } from './api/client'
+import { fetchAuthMode, fetchScreenSettings, SSO_LOGIN_URL, SSO_SILENT_LOGIN_URL } from './api/client'
+import type { ScreenSetting } from './types/api'
 import { useFilters } from './composables/useFilters'
 import { useAdminAuth } from './composables/useAdminAuth'
 import AdminModal from './components/admin/AdminModal.vue'
@@ -203,7 +204,21 @@ const tabs = [
 
 type Tab = (typeof tabs)[number]
 
-const visibleTabs = computed(() => tabs.filter((t) => !t.hidden))
+// 관리자 "화면 관리" 탭에서 켜고 끄고/순서를 바꾼 결과(아래 onMounted에서 실제 값으로
+// 교체). 조회 전/조회 실패 시에는 지금과 동일한 기본 순서·전부 사용으로 둬서, 화면
+// 관리 조회가 안 돼도 대시보드 탭이 사라지거나 뒤섞이는 일은 없어야 한다.
+const screenSettings = ref<ScreenSetting[]>(
+  tabs
+    .filter((t) => !t.hidden)
+    .map((t, idx) => ({ key: t.key, label: t.label, enabled: true, order: idx })),
+)
+
+const visibleTabs = computed(() =>
+  screenSettings.value
+    .filter((s) => s.enabled)
+    .map((s) => tabs.find((t) => t.key === s.key))
+    .filter((t): t is Tab => !!t && !t.hidden),
+)
 
 const initialTab = new URLSearchParams(window.location.search).get('tab')
 const activeTab = ref<Tab['key']>(
@@ -286,6 +301,17 @@ async function handleLocalFallbackLogin(): Promise<void> {
 
 onMounted(async () => {
   consumeSsoCallbackToken()
+
+  try {
+    screenSettings.value = await fetchScreenSettings()
+  } catch {
+    // 조회 실패해도 기본 순서·전부 표시 상태를 그대로 둔 채 계속 진행한다.
+  }
+
+  // 딥링크 등으로 꺼진 탭을 가리키고 있었다면, 켜져 있는 첫 탭으로 안전하게 대체한다.
+  if (!visibleTabs.value.some((t) => t.key === activeTab.value)) {
+    activeTab.value = visibleTabs.value[0]?.key ?? 'dashboard-2026'
+  }
 
   const modeRes = await fetchAuthMode()
   authMode.value = modeRes.auth_mode

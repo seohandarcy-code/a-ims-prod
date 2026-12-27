@@ -23,16 +23,13 @@ COL = {
     "invest_cost": "투자비",
     "increase": "증액",
     "transfer": "예산전용",
-    "progress_stage": "기성단계",
     "progress_month": "기성_월",
     "progress_amount": "기성_금액",
     "progress_month_pred": "기성_월_예측",
     "progress_amount_pred": "기성_금액_예측",
-    "executed_amount": "기성처리금액_합계",
     "contract_month_input": "계약월_입력",
     "contract_amount_input": "계약금액_입력",
     "it_pms_type": "IT-PMS구분",
-    "execution_po_amount": "실행품의금액",
     "investment_complete": "투자완료",
 }
 
@@ -41,8 +38,6 @@ MONEY_COLS = [
     COL["invest_cost"],
     COL["increase"],
     COL["transfer"],
-    COL["executed_amount"],
-    COL["execution_po_amount"],
     COL["contract_amount_input"],
 ]
 
@@ -69,7 +64,6 @@ FIELD_TYPES: dict[str, str] = {
     COL["progress_amount"]: "money_list",
     COL["progress_month_pred"]: "month_list",
     COL["progress_amount_pred"]: "money_list",
-    COL["executed_amount"]: "money",
 }
 
 FIELD_PLACEHOLDERS: dict[str, str] = {
@@ -92,7 +86,6 @@ FIELD_PLACEHOLDERS: dict[str, str] = {
     COL["progress_amount"]: "슬래시로 구분, 월 개수와 동일 (예: 162873600/162873600)",
     COL["progress_month_pred"]: "슬래시로 구분 (예: 11월/12월)",
     COL["progress_amount_pred"]: "슬래시로 구분, 월 개수와 동일 (예: 162873600/162873600)",
-    COL["executed_amount"]: "숫자만 입력 (예: 108582400)",
 }
 
 # 기성_월/기성_금액, 기성_월_예측/기성_금액_예측 — 슬래시 구분 개수가 서로 일치해야 하는 쌍.

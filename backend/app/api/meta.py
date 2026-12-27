@@ -50,6 +50,6 @@ def get_meta(
         filter_options=filter_options,
         org_options=[PJT_TOTAL_LABEL] + filter_options.org,
         org_tree=org_tree,
-        flow_stage_options=funnel_filter_options(),
+        flow_stage_options=funnel_filter_options(df),
         auth_mode=AUTH_MODE,
     )

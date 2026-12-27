@@ -10,7 +10,13 @@ from __future__ import annotations
 
 import pandas as pd
 
-from app.calc.helpers import is_contract_completed, is_review_completed, safe_divide
+from app.calc.helpers import (
+    EXIT_PLAN_TYPES,
+    is_contract_completed,
+    is_progress_plan_type,
+    is_review_completed,
+    safe_divide,
+)
 from app.data.columns import COL
 
 
@@ -24,18 +30,20 @@ def make_stage_summary(df: pd.DataFrame) -> dict[str, float]:
         total_count = 0
         review_done_count = 0
         contract_count = 0
-        execution_po_sum = 0.0
+        contract_amount_sum = 0.0
         executed_sum = 0.0
         contract_backlog_count = 0
         investment_done_count = 0
     else:
-        total_count = int(df[COL["plan_type"]].isin(["계획", "계획외"]).sum())
+        total_count = int(df[COL["plan_type"]].map(is_progress_plan_type).sum())
         review_mask = df.apply(is_review_completed, axis=1)
         contract_mask = df.apply(is_contract_completed, axis=1)
         review_done_count = int(review_mask.sum())
         contract_count = int(contract_mask.sum())
-        execution_po_sum = float(df[COL["execution_po_amount"]].sum())
-        executed_sum = float(df[COL["executed_amount"]].sum())
+        # 2026-12-27부터 실행품의금액 대신 계약금액_입력을 분모로 쓴다(화면은 이미 이
+        # 금액을 "계약금액"으로 표시하고 있었다 — 이름과 의미를 일치시키는 변경).
+        contract_amount_sum = float(df[COL["contract_amount_input"]].sum())
+        executed_sum = float(df["기성처리금액_합계"].sum())
         contract_backlog_count = int((review_mask & ~contract_mask).sum())
         investment_done_count = int((df[COL["investment_complete"]].astype(str).str.strip() == "완료").sum())
 
@@ -47,9 +55,9 @@ def make_stage_summary(df: pd.DataFrame) -> dict[str, float]:
         "investment_done_count": investment_done_count,
         "contract_count": contract_count,
         "review_to_contract_rate": safe_divide(contract_count, review_done_count) * 100,
-        "execution_po_sum": execution_po_sum,
+        "contract_amount_sum": contract_amount_sum,
         "executed_sum": executed_sum,
-        "amount_execution_rate": safe_divide(executed_sum, execution_po_sum) * 100,
+        "amount_execution_rate": safe_divide(executed_sum, contract_amount_sum) * 100,
         "contract_backlog_count": contract_backlog_count,
     }
 
@@ -68,6 +76,13 @@ def _funnel_masks(df: pd.DataFrame) -> dict[str, pd.Series]:
     make_progress_funnel의 카운트 산출과, 막대 클릭 시 상세 리스트 필터링(funnel_key_mask)이
     이 함수를 공유한다 — 계약완료⊆심의완료, 정산완료⊆계약완료가 실데이터에서 성립함이
     이미 검증되어 있어(0건 위반), 기존의 카운트 차감 방식과 결과가 동일하다.
+
+    "plan"/"plan_out"(계획/계획외)은 고정 키로 유지하고(사이드바 flow_stage 필터/퍼널
+    클릭 필터가 이 키 문자열을 그대로 참조하므로), 그 외 계획구분 값(탈락 2종
+    EXIT_PLAN_TYPES 제외) 전부를 동적으로 찾아 반환 dict에 원본 값 그대로 키로 병합한다
+    (2026-12-27 — "26년이월" 같은 새 계획구분 값이 코드 수정 없이 막대/카운트에 자동
+    반영되도록 하는 설계. funnel_key_mask가 .get(key, ...)로 범용 조회하므로 이 병합만으로
+    클릭 필터/flow_stage 다중선택도 자동 지원된다).
     """
 
     def s(col_key: str) -> pd.Series:
@@ -78,7 +93,15 @@ def _funnel_masks(df: pd.DataFrame) -> dict[str, pd.Series]:
     plan_out_mask = plan_type == "계획외"
     team_transfer_mask = plan_type == "타팀이관"
     drop_mask = plan_type == "Drop"
+
+    extra_plan_values = sorted(
+        value for value in plan_type.unique() if value and value not in ("계획", "계획외", *EXIT_PLAN_TYPES)
+    )
+    extra_masks = {value: (plan_type == value) for value in extra_plan_values}
+
     progress_mask = plan_mask | plan_out_mask
+    for mask in extra_masks.values():
+        progress_mask = progress_mask | mask
 
     center_path = s("center_need") == "필요"
     center_review_mask = center_path & (s("center_opinion") == "승인")
@@ -98,6 +121,7 @@ def _funnel_masks(df: pd.DataFrame) -> dict[str, pd.Series]:
     return {
         "plan": plan_mask,
         "plan_out": plan_out_mask,
+        **extra_masks,
         "team_transfer": team_transfer_mask,
         "drop": drop_mask,
         "progress": progress_mask,
@@ -145,51 +169,76 @@ def flow_stage_mask(df: pd.DataFrame, keys: list[str]) -> pd.Series:
     return mask
 
 
-# "종합진행 퍼널" 16개 막대의 단일 소스 — (key, label, kind, group). count가 필요한
-# make_progress_funnel과, count 없이 key/label만 필요한 사이드 필터(funnel_filter_options)가 함께 쓴다.
-# "investment_done"은 "settled"와 동일 마스크를 쓰는 체크포인트 표시용 별칭이다.
-FUNNEL_ITEMS: list[tuple[str, str, str, str]] = [
+# "종합진행 퍼널" 막대의 고정 선두/후미 정의 — (key, label, kind, group). 계획/계획외 사이에는
+# 실제 데이터에 존재하는 그 외 계획구분 값(탈락 2종 제외)이 동적으로 끼워진다(_funnel_items 참고,
+# 2026-12-27 — "26년이월" 같은 새 값이 코드 수정 없이 막대로 추가되도록 하는 설계).
+_FUNNEL_ITEMS_HEAD: list[tuple[str, str, str, str]] = [
     ("total", "전체 투자계획", "checkpoint", "plan"),
     ("plan", "계획", "component", "plan"),
     ("plan_out", "계획외", "component", "plan"),
+]
+
+_FUNNEL_ITEMS_TAIL: list[tuple[str, str, str, str]] = [
     ("team_transfer", "타팀이관", "component", "plan"),
     ("drop", "Drop", "component", "plan"),
     ("progress", "진행 투자계획", "checkpoint", "plan"),
     ("leader_review", "팀장 심의완료", "component", "review"),
     ("center_review", "센터장 심의완료", "component", "review"),
-    ("review_incomplete", "심의 미완료", "component", "review"),
     ("review_done", "심의 완료", "checkpoint", "review"),
     ("erp", "IT-PMS외", "component", "contract"),
     ("irb_path", "IT-PMS", "component", "contract"),
-    ("contract_pending", "계약 미완료", "component", "contract"),
     ("contract_done", "계약 완료", "checkpoint", "contract"),
     ("settled", "정산 완료", "component", "settle"),
     ("unsettled", "정산 미완료", "component", "settle"),
     ("investment_done", "투자 완료", "checkpoint", "settle"),
 ]
 
+# 막대로는 그리지 않지만 카운트는 필요한 항목 — 화살표 위 오벌 배지 전용(2026-12-27,
+# "심의 미완료"/"계약 미완료" 막대를 없애고 "심의중"/"계약중" 배지로 대체). kind="badge"로
+# 구분해 프론트가 막대 클러스터 렌더링에서 자동으로 제외하도록 한다.
+_FUNNEL_BADGE_ITEMS: list[tuple[str, str, str, str]] = [
+    ("review_incomplete", "심의중", "badge", "review"),
+    ("contract_pending", "계약중", "badge", "contract"),
+]
+
 _FUNNEL_COUNT_KEY_ALIAS = {"investment_done": "settled"}
 
 
+def _funnel_items(extra_plan_values: list[str]) -> list[tuple[str, str, str, str]]:
+    """실제 데이터에 존재하는 계획구분에 맞춰 동적으로 조립한 퍼널 항목 정의 전체."""
+    extra_items = [(value, value, "component", "plan") for value in extra_plan_values]
+    return [*_FUNNEL_ITEMS_HEAD, *extra_items, *_FUNNEL_ITEMS_TAIL, *_FUNNEL_BADGE_ITEMS]
+
+
+def _extra_plan_values_from_masks(masks: dict[str, pd.Series]) -> list[str]:
+    return sorted(set(masks) - set(FUNNEL_MASK_KEYS))
+
+
 def make_progress_funnel(df: pd.DataFrame) -> list[dict]:
-    """"종합진행 퍼널"(체크포인트 5 + 구성 클러스터 4) 데이터.
+    """"종합진행 퍼널"(체크포인트 5 + 구성 클러스터 4 + 화살표 배지 2) 데이터.
 
     체크포인트: 전체 투자계획 → 진행 투자계획 → 심의 완료 → 계약 완료 → 투자 완료.
-    각 체크포인트 사이에는 그 전환을 구성하는 항목들이 별도 막대로 낀다(계획/계획외/Drop 등).
+    각 체크포인트 사이에는 그 전환을 구성하는 항목들이 별도 막대로 낀다(계획/계획외 등).
+    심의중/계약중은 막대가 아니라 kind="badge"로 표시되어 프론트가 화살표 위 오벌 배지로
+    그린다(2026-12-27).
     """
     if df.empty:
+        items_def = _funnel_items([])
         counts = dict.fromkeys(["total", *FUNNEL_MASK_KEYS], 0)
     else:
         masks = _funnel_masks(df)
-        # "total"(전체 투자계획)은 len(df)가 아니라 계획/계획외/타팀이관/Drop 마스크의 합으로
-        # 센다 — 종합현황 KPI "전체 투자계획" 카드
-        # (plan_type.isin(["계획","계획외","타팀이관","Drop"]))와 동일 기준이어야, 계획구분이
-        # 이 값들이 아닌 행(공백 등)이 있어도 두 수치가 항상 일치한다(2026-08-11 오너 피드백 —
-        # 퍼널의 total과 KPI 카드 숫자가 서로 달라 보이는 문제).
-        plan_total_count = int(
-            (masks["plan"] | masks["plan_out"] | masks["team_transfer"] | masks["drop"]).sum()
-        )
-        counts = {"total": plan_total_count, **{key: int(mask.sum()) for key, mask in masks.items()}}
+        extra_plan_values = _extra_plan_values_from_masks(masks)
+        items_def = _funnel_items(extra_plan_values)
+        # "total"(전체 투자계획)은 len(df)가 아니라 진행 카테고리 전부 + 타팀이관/Drop
+        # 마스크의 합으로 센다 — 종합현황 KPI "전체 투자계획" 카드(is_known_plan_type)와
+        # 동일 기준이어야, 계획구분이 이 값들이 아닌 행(공백 등)이 있어도 두 수치가 항상
+        # 일치한다(2026-08-11 오너 피드백 — 퍼널의 total과 KPI 카드 숫자가 서로 달라 보이는
+        # 문제. 2026-12-27 "진행" 카테고리 동적 인식에 맞춰 일반화 — extra가 없으면 기존과
+        # 수치가 100% 동일하다).
+        plan_total_mask = masks["plan"] | masks["plan_out"] | masks["team_transfer"] | masks["drop"]
+        for value in extra_plan_values:
+            plan_total_mask = plan_total_mask | masks[value]
+        counts = {"total": int(plan_total_mask.sum()), **{key: int(mask.sum()) for key, mask in masks.items()}}
 
     return [
         {
@@ -199,10 +248,15 @@ def make_progress_funnel(df: pd.DataFrame) -> list[dict]:
             "kind": kind,
             "group": group,
         }
-        for key, label, kind, group in FUNNEL_ITEMS
+        for key, label, kind, group in items_def
     ]
 
 
-def funnel_filter_options() -> list[dict[str, str]]:
+def funnel_filter_options(df: pd.DataFrame) -> list[dict[str, str]]:
     """사이드바 "투자 진행 흐름 구분" 필터 옵션 — make_progress_funnel과 동일한 key/label(count 제외)."""
-    return [{"key": key, "label": label} for key, label, _, _ in FUNNEL_ITEMS]
+    if df.empty:
+        items_def = _funnel_items([])
+    else:
+        masks = _funnel_masks(df)
+        items_def = _funnel_items(_extra_plan_values_from_masks(masks))
+    return [{"key": key, "label": label} for key, label, _, _ in items_def]

@@ -181,8 +181,36 @@ def format_contract_type(value) -> str:
     return ""
 
 
+def progress_stage_label(value) -> str:
+    """기성_월(progress_month) 리스트 개수 -> 기성단계 계산값("N차"). 기록 없으면 빈 문자열."""
+    count = len(parse_month_list(value))
+    return f"{count}차" if count > 0 else ""
+
+
+def progress_total_amount(value) -> float:
+    """기성_금액(progress_amount) 리스트 합계 -> 기성처리금액_합계 계산값."""
+    return float(sum(parse_money_list(value)))
+
+
 def is_review_completed(row: pd.Series) -> bool:
     """심의완료 판정: 센터장_심의필요='필요'면 센터장 심의 승인, 아니면 팀장 심의 승인 기준."""
     if str(row.get(COL["center_need"], "")).strip() == "필요":
         return str(row.get(COL["center_opinion"], "")).strip() == "승인"
     return str(row.get(COL["leader_opinion"], "")).strip() == "승인"
+
+
+# 계획구분(plan_type) "탈락" 2종 — 이 둘만 고정 목록이고, 그 외 비공백 값은 전부
+# "진행" 카테고리로 자동 인식한다(2026-12-27, "26년이월" 같은 새 계획구분 값이
+# 추가돼도 코드 수정 없이 막대/KPI에 반영되도록 하는 설계 — app/calc/stage.py 참고).
+EXIT_PLAN_TYPES = ("타팀이관", "Drop")
+
+
+def is_known_plan_type(value) -> bool:
+    """계획구분에 값이 입력되어 있는지(공백 제외) — "전체 투자계획" 스코프 판정."""
+    return bool(str(value).strip())
+
+
+def is_progress_plan_type(value) -> bool:
+    """계획구분이 탈락 2종(타팀이관/Drop)이 아닌 "진행" 값인지 — "진행 투자계획" 스코프 판정."""
+    text = str(value).strip()
+    return bool(text) and text not in EXIT_PLAN_TYPES

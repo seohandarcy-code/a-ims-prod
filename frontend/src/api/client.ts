@@ -6,6 +6,7 @@ import type {
   ChangePasswordRequest,
   CommonFilterParams,
   DashboardResponse,
+  FieldLineageResponse,
   ImportCheckResponse,
   ImportCommitResponse,
   LoginRequest,
@@ -16,6 +17,7 @@ import type {
   RawDataResponse,
   RowEditRequest,
   RowResponse,
+  ScreenSetting,
   SqlQueryRequest,
   SqlQueryResponse,
   StatusDetailResponse,
@@ -110,6 +112,17 @@ function patchJson<T>(url: string, body: unknown, token: string): Promise<T> {
 
 function deleteJson<T>(url: string, token: string): Promise<T> {
   return getJson<T>(url, { method: 'DELETE', headers: authHeaders(token) })
+}
+
+function putJson<T>(url: string, body: unknown, token: string): Promise<T> {
+  return getJson<T>(url, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(token),
+    },
+    body: JSON.stringify(body),
+  })
 }
 
 // "DB 관리" 탭의 연도 선택(26년/27년) — 생략하면 백엔드 기본값(올해).
@@ -281,6 +294,33 @@ export async function fetchAdminSqlDumpBlob(token: string): Promise<Blob> {
     throw new ApiError(res.status, `전체 SQL 덤프 다운로드 실패 (${res.status})`)
   }
   return res.blob()
+}
+
+// 입력값 -> 계산값 -> 화면 관계 문서("데이터 흐름" 탭) — DB/연도와 무관한 정적 문서.
+export function fetchFieldLineage(token: string): Promise<FieldLineageResponse> {
+  return authedJson<FieldLineageResponse>(`${API_BASE}/admin/field-lineage`, token)
+}
+
+// 26년/27년 종합현황 탭 사용여부 — App.vue가 로그인 전에도 알아야 하는 공개 조회.
+export function fetchScreenSettings(): Promise<ScreenSetting[]> {
+  return getJson<ScreenSetting[]>(`${API_BASE}/screen-settings`)
+}
+
+// "화면 관리" 탭 — 관리자 전용 조회/수정.
+export function fetchAdminScreenSettings(token: string): Promise<ScreenSetting[]> {
+  return authedJson<ScreenSetting[]>(`${API_BASE}/admin/screen-settings`, token)
+}
+
+export function updateScreenSetting(token: string, key: string, enabled: boolean): Promise<ScreenSetting> {
+  return patchJson<ScreenSetting>(
+    `${API_BASE}/admin/screen-settings/${encodeURIComponent(key)}`,
+    { enabled },
+    token,
+  )
+}
+
+export function reorderScreenSettings(token: string, order: string[]): Promise<ScreenSetting[]> {
+  return putJson<ScreenSetting[]>(`${API_BASE}/admin/screen-settings/order`, { order }, token)
 }
 
 // 테이블 둘러보기("DB 관리" 탭) — SQL 콘솔과 같은 허용 테이블 목록을 페이지 단위로 조회한다.

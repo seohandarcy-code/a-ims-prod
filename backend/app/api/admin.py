@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from app.api.deps import require_admin
 from app.config import DATA_DIR
 from app.data.columns import COL, FIELD_PLACEHOLDERS, FIELD_TYPES
+from app.data.field_lineage import build_field_lineage
 from app.calc.wbs_summary import WbsSummaryError, build_wbs_summary
 from app.data.loader import parse_dat_text
 from app.data.store import DataStore, InvalidFieldError, RowNotFoundError, get_store
@@ -27,6 +28,7 @@ from app.db.sql_dump import generate_full_sql_dump
 from app.db.sql_query import SQL_ALLOWED_TABLES, SqlQueryError, run_select_sql
 from app.schemas.admin import (
     AddColumnRequest,
+    FieldLineageResponse,
     ImportCheckResponse,
     ImportCommitResponse,
     ImportTextRequest,
@@ -91,6 +93,13 @@ def get_raw_data(store: DataStore = Depends(get_store)) -> RawDataResponse:
 
     rows = [_row_to_dict(row) for _, row in raw_df.iterrows()]
     return RawDataResponse(columns=columns, rows=rows, has_backup=store.has_backup())
+
+
+@router.get("/field-lineage", response_model=FieldLineageResponse)
+def get_field_lineage() -> FieldLineageResponse:
+    """입력값 -> 계산값 -> 화면 관계 문서(관리자 "데이터 흐름" 탭). DB/연도와 무관한
+    정적 문서라 store 의존성이 필요 없다 — app/data/field_lineage.py 참고."""
+    return FieldLineageResponse(**build_field_lineage())
 
 
 @router.patch("/rows/{no}", response_model=RowResponse)

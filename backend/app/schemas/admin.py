@@ -103,6 +103,41 @@ class TablePageResponse(BaseModel):
     page_size: int
 
 
+class FieldLineageInput(BaseModel):
+    key: str
+    label: str
+    used: bool
+
+
+class FieldLineageComputed(BaseModel):
+    key: str
+    label: str
+    source_fields: list[str]
+    formula: str
+    used: bool
+
+
+class FlowNode(BaseModel):
+    key: str
+    label: str
+    type: Literal["input", "computed"]
+    sources: list["FlowNode"] = []
+
+
+FlowNode.model_rebuild()
+
+
+class ScreenFlow(BaseModel):
+    screen: str
+    flows: list[FlowNode]
+
+
+class FieldLineageResponse(BaseModel):
+    inputs: list[FieldLineageInput]
+    computed: list[FieldLineageComputed]
+    screens: list[ScreenFlow]
+
+
 class WbsSummaryRequest(BaseModel):
     text: str
 

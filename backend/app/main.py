@@ -4,7 +4,7 @@ from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.api import access, admin, auth, dashboard, meta, status_detail
+from app.api import access, admin, auth, dashboard, meta, screen_settings, status_detail
 from app.config import AVAILABLE_YEARS, CORS_ORIGINS, SESSION_COOKIE_SECURE, SESSION_SECRET_KEY
 from app.data.store import get_store
 from app.logging_config import configure_logging
@@ -65,3 +65,5 @@ app.include_router(status_detail.router)
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(access.router)
+app.include_router(screen_settings.router_public)
+app.include_router(screen_settings.router_admin)

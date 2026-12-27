@@ -83,6 +83,22 @@
             >
               DB 관리
             </button>
+            <button
+              type="button"
+              class="admin-tab"
+              :class="{ active: activeTab === 'lineage' }"
+              @click="activeTab = 'lineage'"
+            >
+              데이터 흐름
+            </button>
+            <button
+              type="button"
+              class="admin-tab"
+              :class="{ active: activeTab === 'screens' }"
+              @click="activeTab = 'screens'"
+            >
+              화면 관리
+            </button>
           </div>
 
           <button
@@ -97,6 +113,8 @@
         <AdminDataPanel v-if="activeTab === 'data'" />
         <AdminAccessPanel v-else-if="activeTab === 'access'" />
         <AdminDbPanel v-else-if="activeTab === 'db'" />
+        <AdminFieldLineagePanel v-else-if="activeTab === 'lineage'" />
+        <AdminScreenSettingsPanel v-else-if="activeTab === 'screens'" />
         <AdminPasswordForm v-else />
       </template>
     </div>
@@ -110,6 +128,8 @@ import { useFilters } from '../../composables/useFilters'
 import AdminAccessPanel from './AdminAccessPanel.vue'
 import AdminDataPanel from './AdminDataPanel.vue'
 import AdminDbPanel from './AdminDbPanel.vue'
+import AdminFieldLineagePanel from './AdminFieldLineagePanel.vue'
+import AdminScreenSettingsPanel from './AdminScreenSettingsPanel.vue'
 import AdminLoginForm from './AdminLoginForm.vue'
 import AdminPasswordForm from './AdminPasswordForm.vue'
 
@@ -123,7 +143,7 @@ const authMode = computed(() => meta.value?.auth_mode ?? 'local')
 // 애초에 userName 개념이 없어 항상 해당).
 const showPasswordTab = computed(() => authMode.value === 'local' || !userName.value)
 
-const activeTab = ref<'data' | 'password' | 'access' | 'db'>('data')
+const activeTab = ref<'data' | 'password' | 'access' | 'db' | 'lineage' | 'screens'>('data')
 const dialogRef = ref<HTMLDivElement | null>(null)
 const isFullscreen = ref(false)
 

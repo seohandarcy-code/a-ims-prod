@@ -61,7 +61,7 @@ export interface ProgressFunnelItem {
   key: string
   label: string
   count: number
-  kind: 'checkpoint' | 'component'
+  kind: 'checkpoint' | 'component' | 'badge'
   group: 'plan' | 'review' | 'contract' | 'settle'
 }
 
@@ -86,7 +86,7 @@ export interface StageSummary {
   investment_done_count: number
   contract_count: number
   review_to_contract_rate: number
-  execution_po_sum: number
+  contract_amount_sum: number
   executed_sum: number
   amount_execution_rate: number
   contract_backlog_count: number
@@ -110,7 +110,7 @@ export interface OrgExecutionRow {
   org: string
   count: number
   invest_cost: number
-  execution_po_amount: number
+  contract_amount: number
   executed_amount: number
   unexecuted_amount: number
   execution_rate: number
@@ -257,6 +257,47 @@ export interface TablePageResponse {
   total: number
   page: number
   page_size: number
+}
+
+/** 관리자 "데이터 흐름" 탭 — 입력값 -> 계산값 -> 화면 관계 문서. */
+export interface FieldLineageInput {
+  key: string
+  label: string
+  used: boolean
+}
+
+export interface FieldLineageComputed {
+  key: string
+  label: string
+  source_fields: string[]
+  formula: string
+  used: boolean
+}
+
+export interface FlowNode {
+  key: string
+  label: string
+  type: 'input' | 'computed'
+  sources: FlowNode[]
+}
+
+export interface ScreenFlow {
+  screen: string
+  flows: FlowNode[]
+}
+
+export interface FieldLineageResponse {
+  inputs: FieldLineageInput[]
+  computed: FieldLineageComputed[]
+  screens: ScreenFlow[]
+}
+
+/** 관리자 "화면 관리" 탭 — 26년/27년 종합현황 탭 사용여부·순서. */
+export interface ScreenSetting {
+  key: string
+  label: string
+  enabled: boolean
+  order: number
 }
 
 export interface RowActionResponse {
