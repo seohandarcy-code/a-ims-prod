@@ -152,6 +152,7 @@
     <RowEditPanel
       v-if="panelMode"
       :columns="data?.columns ?? []"
+      :rows="data?.rows ?? []"
       :mode="panelMode"
       :initial-values="editingRow"
       :saving="saving"

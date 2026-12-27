@@ -59,6 +59,85 @@
         }}
       </p>
 
+      <div class="template-toolbar">
+        <button
+          type="button"
+          class="toolbar-btn"
+          :disabled="templateLoading"
+          @click="toggleTemplate"
+        >
+          {{ showTemplate ? '양식 숨기기' : '입력 양식 보기' }}
+        </button>
+        <button
+          type="button"
+          class="toolbar-btn"
+          :disabled="!templateColumns"
+          @click="handleCopyHeader"
+        >
+          헤더 복사
+        </button>
+        <span
+          v-if="copyMessage"
+          class="template-copy-message"
+        >{{ copyMessage }}</span>
+      </div>
+
+      <p
+        v-if="templateError"
+        class="admin-error"
+      >
+        {{ templateError }}
+      </p>
+
+      <div
+        v-if="showTemplate"
+        class="template-box"
+      >
+        <p
+          v-if="templateLoading"
+          class="db-section-desc"
+        >
+          불러오는 중...
+        </p>
+        <table
+          v-else-if="templateColumns"
+          class="template-table"
+        >
+          <thead>
+            <tr>
+              <th>헤더</th>
+              <th>설명</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="col in templateColumns"
+              :key="col.key"
+            >
+              <td class="mono">
+                {{ col.key }}
+              </td>
+              <td>{{ describeFieldType(col) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p
+        v-if="pastedHeaderDiff"
+        class="template-diff-notice"
+      >
+        <template v-if="pastedHeaderDiff.missing.length">
+          누락된 헤더: {{ pastedHeaderDiff.missing.join(', ') }}
+        </template>
+        <template v-if="pastedHeaderDiff.missing.length && pastedHeaderDiff.unknown.length">
+          ·
+        </template>
+        <template v-if="pastedHeaderDiff.unknown.length">
+          모르는 헤더(신규 커스텀 컬럼으로 등록됨): {{ pastedHeaderDiff.unknown.join(', ') }}
+        </template>
+      </p>
+
       <textarea
         v-model="importText"
         class="paste-area"
@@ -547,7 +626,13 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { fetchAdminRawData } from '../../api/client'
 import { useAdminImport } from '../../composables/useAdminImport'
+import { useAdminAuth } from '../../composables/useAdminAuth'
+import type { AdminRowColumn } from '../../types/api'
+import { describeFieldType } from '../../utils/fieldTypes'
+
+const { token } = useAdminAuth()
 
 const {
   checkResult,
@@ -596,12 +681,65 @@ const importMode = ref<'replace' | 'merge'>('replace')
 const sqlText = ref('')
 const wbsText = ref('')
 
+// 입력 양식 보기 / 헤더 복사 — 이미 있는 /admin/raw-data의 컬럼 메타데이터를
+// 그대로 재사용한다(붙여넣기 전용 백엔드 엔드포인트를 새로 만들지 않는다).
+const showTemplate = ref(false)
+const templateColumns = ref<AdminRowColumn[] | null>(null)
+const templateLoading = ref(false)
+const templateError = ref<string | null>(null)
+const copyMessage = ref<string | null>(null)
+
+async function loadTemplateColumns(): Promise<void> {
+  if (!token.value) return
+  templateLoading.value = true
+  templateError.value = null
+  try {
+    const data = await fetchAdminRawData(token.value, selectedYear.value)
+    templateColumns.value = data.columns
+  } catch (err) {
+    templateError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    templateLoading.value = false
+  }
+}
+
+async function toggleTemplate(): Promise<void> {
+  showTemplate.value = !showTemplate.value
+  if (showTemplate.value && !templateColumns.value) {
+    await loadTemplateColumns()
+  }
+}
+
+async function handleCopyHeader(): Promise<void> {
+  if (!templateColumns.value) return
+  const header = templateColumns.value.map((c) => c.key).join('\t')
+  await navigator.clipboard.writeText(header)
+  copyMessage.value = `헤더 ${templateColumns.value.length}개 컬럼을 복사했습니다 — 엑셀 첫 행에 붙여넣으세요.`
+}
+
+// 붙여넣은 내용의 첫 줄(헤더)을 양식과 비교해 제출 전에 미리 알려준다 — 실제
+// 검증은 기존 validate/validateMerge가 그대로 담당(여긴 안내일 뿐).
+const pastedHeaderDiff = computed(() => {
+  if (!templateColumns.value) return null
+  const firstLine = importText.value.split(/\r?\n/, 1)[0]?.trim()
+  if (!firstLine) return null
+  const pasted = firstLine.split('\t').map((h) => h.trim()).filter(Boolean)
+  const templateKeys = new Set(templateColumns.value.map((c) => c.key))
+  const pastedKeys = new Set(pasted)
+  const missing = templateColumns.value.map((c) => c.key).filter((k) => !pastedKeys.has(k))
+  const unknown = pasted.filter((h) => !templateKeys.has(h))
+  if (!missing.length && !unknown.length) return null
+  return { missing, unknown }
+})
+
 function switchAdminYear(year: number): void {
   selectedYear.value = year
   checkResult.value = null
   mergeCheckResult.value = null
   confirmingCommit.value = false
   confirmingMergeCommit.value = false
+  templateColumns.value = null
+  if (showTemplate.value) loadTemplateColumns()
 }
 
 const previewColumns = computed(() =>
@@ -705,6 +843,57 @@ onMounted(() => {
 
 .sql-area {
   min-height: 4rem;
+}
+
+.template-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.template-copy-message {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.template-box {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.template-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.76rem;
+}
+
+.template-table th,
+.template-table td {
+  text-align: left;
+  padding: 0.3rem 0.6rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.template-table th {
+  position: sticky;
+  top: 0;
+  background: var(--card-bg);
+  color: var(--text-main);
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.template-diff-notice {
+  font-size: 0.76rem;
+  color: var(--tone-bad-border);
+  margin: 0 0 0.6rem;
 }
 
 .db-actions {

@@ -1,7 +1,7 @@
 <template>
   <div
     class="edit-scrim"
-    @click="$emit('cancel')"
+    @click="requestClose"
   />
   <div
     class="edit-panel"
@@ -15,7 +15,7 @@
         type="button"
         class="edit-close"
         aria-label="닫기"
-        @click="$emit('cancel')"
+        @click="requestClose"
       >
         ×
       </button>
@@ -33,13 +33,66 @@
         :class="{ 'has-error': errors[col.key] }"
       >
         <span>{{ col.label }}</span>
+
+        <select
+          v-if="col.type === 'status' && !useFreeform[col.key]"
+          :value="values[col.key]"
+          @change="handleStatusSelect(col, $event)"
+        >
+          <option value="">
+            (빈칸)
+          </option>
+          <option
+            v-for="opt in statusChoices(col)"
+            :key="opt"
+            :value="opt"
+          >
+            {{ opt }}
+          </option>
+          <option value="__freeform__">
+            ➕ 직접 입력
+          </option>
+        </select>
         <input
+          v-else-if="col.type === 'date'"
+          :value="values[col.key]"
+          type="date"
+          @input="handleFieldInput(col, $event)"
+        >
+        <select
+          v-else-if="col.type === 'month'"
+          :value="values[col.key]"
+          @change="handleFieldInput(col, $event)"
+        >
+          <option value="">
+            (빈칸)
+          </option>
+          <option
+            v-for="m in MONTH_OPTIONS"
+            :key="m"
+            :value="m"
+          >
+            {{ m }}
+          </option>
+        </select>
+        <input
+          v-else
           :value="values[col.key]"
           type="text"
           :inputmode="col.type === 'money' ? 'numeric' : 'text'"
           :placeholder="col.placeholder ?? undefined"
           @input="handleFieldInput(col, $event)"
         >
+
+        <button
+          v-if="col.type === 'status' && useFreeform[col.key]"
+          type="button"
+          class="edit-field-back-to-select"
+          @click="useFreeform[col.key] = false"
+        >
+          ← 기존 값에서 선택
+        </button>
+
         <span
           v-if="errors[col.key]"
           class="edit-field-error"
@@ -47,11 +100,34 @@
       </label>
     </div>
 
-    <div class="edit-panel-footer">
+    <div
+      v-if="confirmingClose"
+      class="edit-panel-footer edit-confirm-close"
+    >
+      <span class="edit-confirm-close-text">저장하지 않은 변경이 있습니다. 닫을까요?</span>
       <button
         type="button"
         class="edit-cancel"
+        @click="confirmingClose = false"
+      >
+        계속 편집
+      </button>
+      <button
+        type="button"
+        class="edit-save danger"
         @click="$emit('cancel')"
+      >
+        닫기
+      </button>
+    </div>
+    <div
+      v-else
+      class="edit-panel-footer"
+    >
+      <button
+        type="button"
+        class="edit-cancel"
+        @click="requestClose"
       >
         취소
       </button>
@@ -68,11 +144,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import type { AdminRawRow, AdminRowColumn } from '../../types/api'
 
 const props = defineProps<{
   columns: AdminRowColumn[]
+  rows: AdminRawRow[]
   mode: 'add' | 'edit'
   initialValues?: AdminRawRow
   saving: boolean
@@ -82,6 +159,8 @@ const emit = defineEmits<{
   save: [fields: Record<string, string>]
   cancel: []
 }>()
+
+const MONTH_OPTIONS = Array.from({ length: 12 }, (_, i) => `${i + 1}월`)
 
 // 기성_월/기성_금액, 기성_월_예측/기성_금액_예측 — 슬래시 구분 개수가 서로 일치해야 하는 쌍
 // (backend/app/data/columns.py의 PROGRESS_PAIRS와 동일한 규칙을 프론트에서도 즉시 피드백용으로 미러링).
@@ -96,6 +175,30 @@ const editableColumns = computed(() => props.columns.filter((col) => col.key !==
 const values = reactive<Record<string, string>>(
   Object.fromEntries(editableColumns.value.map((col) => [col.key, props.initialValues?.[col.key] ?? ''])),
 )
+
+// status 타입 필드별로 "직접 입력"(자유 텍스트)로 전환했는지 — 기본은 드롭다운.
+const useFreeform = reactive<Record<string, boolean>>({})
+
+// status 컬럼 드롭다운 옵션 — 기존 데이터의 고유값 + 현재 값(목록에 없으면 포함).
+function statusChoices(col: AdminRowColumn): string[] {
+  const distinct = new Set<string>()
+  for (const row of props.rows) {
+    const value = row[col.key]?.trim()
+    if (value) distinct.add(value)
+  }
+  const current = values[col.key]?.trim()
+  if (current) distinct.add(current)
+  return [...distinct].sort()
+}
+
+function handleStatusSelect(col: AdminRowColumn, event: Event): void {
+  const raw = (event.target as HTMLSelectElement).value
+  if (raw === '__freeform__') {
+    useFreeform[col.key] = true
+    return
+  }
+  values[col.key] = raw
+}
 
 // 금액 컬럼은 숫자만 입력되도록 가볍게 걸러준다.
 function handleFieldInput(col: AdminRowColumn, event: Event): void {
@@ -135,6 +238,20 @@ const errors = computed<Record<string, string>>(() => {
 })
 
 const hasErrors = computed(() => Object.keys(errors.value).length > 0)
+
+const hasUnsavedChanges = computed(() =>
+  editableColumns.value.some((col) => (values[col.key] ?? '') !== (props.initialValues?.[col.key] ?? '')),
+)
+
+const confirmingClose = ref(false)
+
+function requestClose(): void {
+  if (hasUnsavedChanges.value) {
+    confirmingClose.value = true
+    return
+  }
+  emit('cancel')
+}
 
 function handleSave(): void {
   if (hasErrors.value) return
@@ -228,21 +345,36 @@ function handleSave(): void {
   color: var(--text-muted);
 }
 
-.edit-field input {
+.edit-field input,
+.edit-field select {
   padding: 0.4rem 0.55rem;
   border: 1px solid var(--border-color);
   border-radius: 0.4rem;
   font-size: 0.82rem;
   box-sizing: border-box;
+  background: var(--card-bg);
+  color: var(--text-main);
 }
 
-.edit-field.has-error input {
+.edit-field.has-error input,
+.edit-field.has-error select {
   border-color: var(--tone-bad-border);
 }
 
 .edit-field-error {
   font-size: 0.72rem;
   color: var(--tone-bad-border);
+}
+
+.edit-field-back-to-select {
+  align-self: flex-start;
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 0.72rem;
+  color: var(--text-main);
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .edit-panel-footer {
@@ -280,5 +412,23 @@ function handleSave(): void {
 .edit-save:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.edit-confirm-close {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.edit-confirm-close-text {
+  flex-basis: 100%;
+  font-size: 0.78rem;
+  color: var(--tone-bad-border);
+  margin-bottom: 0.2rem;
+}
+
+.edit-save.danger {
+  background: #fff;
+  color: var(--tone-bad-border);
+  border: 1px solid var(--tone-bad-border);
 }
 </style>

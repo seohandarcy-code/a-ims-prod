@@ -18,6 +18,7 @@
                 :key="col.key"
                 class="col-header"
                 :class="{ custom: col.deletable, 'pending-delete': pendingDeleteColumnKey === col.key }"
+                :title="describeFieldType(col)"
               >
                 <span class="col-header-inner">
                   <span class="col-header-label">{{ col.label }}</span>
@@ -97,6 +98,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { AdminRawRow, AdminRowColumn } from '../../types/api'
+import { describeFieldType } from '../../utils/fieldTypes'
 
 const props = defineProps<{
   columns: AdminRowColumn[]
@@ -229,7 +231,14 @@ const filteredRows = computed(() => {
 }
 
 .action-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
   background: var(--card-bg);
+}
+
+thead .action-col {
+  z-index: 3;
 }
 
 .action-cell {
