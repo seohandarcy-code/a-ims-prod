@@ -23,7 +23,7 @@ DETAIL_COLUMNS: list[dict] = [
     {"key": "leader_opinion", "label": "팀장심의", "type": "text"},
     {"key": "center_opinion", "label": "센터장심의", "type": "text"},
     {"key": "review_month", "label": "심의월", "type": "text"},
-    {"key": "contract_complete_flag", "label": "계약완료구분", "type": "text"},
+    {"key": "contract_complete_flag", "label": "계약구분", "type": "text"},
     {"key": "contract_month_input", "label": "계약월", "type": "text"},
     {"key": "planned_cost", "label": "투자비(연초계획)", "type": "money"},
     {"key": "increase", "label": "증액", "type": "money"},

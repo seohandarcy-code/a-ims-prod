@@ -59,9 +59,18 @@ async function loadMeta(token?: string, year?: number): Promise<void> {
 
 // 탭 클릭 등으로 보고 있는 연도를 바꾼다 — 이미 불러온 연도면 loadMeta가 다시
 // fetch하지 않는다(loadedForYear 비교).
+//
+// selectedYear는 반드시 loadMeta가 끝난 뒤에 바꾼다 — useDashboardData.ts가
+// selectedYear/orgLeaf/selected.*를 하나의 watcher로 함께 지켜보는데, 여기서
+// selectedYear를 먼저 바꾸면 orgLeaf/selectedOrg 등이 아직 "이전 연도" 값인 채로
+// watcher가 즉시 /dashboard를 호출해버린다 — 이전 연도에서 선택해둔 조직/파트가
+// 새 연도 데이터에 없으면 0행 필터링으로 이어지고, 그 조합이 백엔드의 pandas 버그와
+// 만나 500을 유발했다(2026-12-28 실사용 중 발견). loadMeta가 끝난 뒤에야 모든 값이
+// 새 연도로 일관되게 바뀌므로, 그때 selectedYear도 같이 바꿔 watcher가 한 번만,
+// 항상 일관된 상태로 fire하게 한다.
 async function switchYear(year: number, token?: string): Promise<void> {
-  selectedYear.value = year
   await loadMeta(token, year)
+  selectedYear.value = year
 }
 
 function toggleOption(key: FilterKey, option: string): void {

@@ -61,9 +61,16 @@ def get_dashboard(
     # 중 하나라도 그 달과 일치하는 행만 남긴다. extract_month()로 정확히 해석해 비교하므로
     # "11월"/"12월"이 "1월"에 부분 문자열로 오탐되는 문제가 없다.
     if month_key:
+        # 빈 df(0행)에서는 .map() 결과가 bool이 아니라 원본 dtype(여기선 문자열)인 빈
+        # Series로 나온다 — df[mask] 인덱싱 시 pandas가 "행 마스크"가 아니라 "컬럼
+        # 목록"으로 잘못 해석해 0컬럼짜리 df가 되어버리고(실사용 중 실제로 겪은
+        # KeyError의 원인 — 2026-12-28), 그 전에 두 결과를 "|"로 합치는 시점에서도
+        # 빈 문자열(StringArray) dtype끼리는 "|" 연산 자체가 TypeError를 낸다. 그래서
+        # "|"로 합치기 전에 각각 .astype(bool)로 먼저 고정해야 한다(합친 뒤 한 번만
+        # 캐스팅하면 "|" 단계에서 이미 터진다).
         detail_rows_df = detail_rows_df[
-            detail_rows_df[COL["contract_month_input"]].map(lambda v: extract_month(v) == month_key)
-            | detail_rows_df[COL["leader_plan_month"]].map(lambda v: extract_month(v) == month_key)
+            detail_rows_df[COL["contract_month_input"]].map(lambda v: extract_month(v) == month_key).astype(bool)
+            | detail_rows_df[COL["leader_plan_month"]].map(lambda v: extract_month(v) == month_key).astype(bool)
         ]
 
     # "전체 투자계획"(계획구분 입력값 전부)과 "진행 투자계획"(타팀이관/Drop 제외) KPI
@@ -71,8 +78,12 @@ def get_dashboard(
     # Drop) 제외 전부"로 일반화했다 — "26년이월" 같은 새 계획구분 값이 추가돼도 코드
     # 수정 없이 이 두 KPI에 자동 반영된다(app/calc/helpers.py의 is_known_plan_type/
     # is_progress_plan_type, app/calc/stage.py의 퍼널 집계와 동일 기준 공유).
-    plan_total_df = detail_filtered_df[detail_filtered_df[COL["plan_type"]].map(is_known_plan_type)]
-    plan_progress_df = detail_filtered_df[detail_filtered_df[COL["plan_type"]].map(is_progress_plan_type)]
+    # .astype(bool) 필요성은 위 month_key 분기 주석 참고 — detail_filtered_df가 0행이면
+    # .map() 결과가 bool이 아닌 빈 Series가 되어 df[mask]가 0컬럼 df를 만들어버린다.
+    plan_total_df = detail_filtered_df[detail_filtered_df[COL["plan_type"]].map(is_known_plan_type).astype(bool)]
+    plan_progress_df = detail_filtered_df[
+        detail_filtered_df[COL["plan_type"]].map(is_progress_plan_type).astype(bool)
+    ]
 
     # "심의 완료"(센터장_심의필요='필요'면 센터장 심의, 아니면 팀장 심의 승인 기준) KPI 카드용 스코프.
     if org_filtered_df.empty:
